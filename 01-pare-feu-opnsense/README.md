@@ -1,0 +1,80 @@
+# Lab pare-feu OPNsense sur Mac Apple Silicon
+
+Pare-feu OPNsense installé dans VMware Fusion sur un Mac M1, entre Internet et un réseau interne isolé. L'objectif final est un réseau d'entreprise segmenté en sept zones, avec deux pare-feu en haute disponibilité et de la détection d'intrusion.
+
+> **État au 30 décembre 2026 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. Le reste est planifié et n'est pas présenté ici comme réalisé.
+
+**Technologies :** OPNsense 26.7 (FreeBSD, ARM64), VMware Fusion, QEMU, réseau IPv4.
+
+## Architecture actuelle
+
+```mermaid
+flowchart TB
+    NET([Internet]) --- NAT["VMware Fusion : vmnet3, NAT<br/>192.168.100.0/24"]
+    NAT --- FW1["<b>FW1</b> : OPNsense 26.7<br/>WAN em0 : 192.168.100.128/24<br/>LAN em3 : 192.168.10.1/26<br/>SYNC em5 : 172.16.1.2/24"]
+    NAT --- FW2["<b>FW2</b> : OPNsense 26.7<br/>WAN em0 : 192.168.100.129/24<br/>LAN em3 : 192.168.10.2/26<br/>SYNC em5 : 172.16.1.3/24"]
+    FW1 <-->|"SYNC : vmnet10, isolé"| FW2
+    FW1 --- SOC["Réseau SOC : vmnet2, isolé<br/>192.168.10.0/26"]
+    FW2 --- SOC
+    SOC --- CLI["Poste client Ubuntu<br/>192.168.10.21/26 (DHCP)"]
+```
+
+![Tableau de bord de FW1](captures/13-interface-web-tableau-de-bord.png)
+
+## Avancement
+
+| Étape | État |
+|---|---|
+| Réseau SOC isolé et réseau WAN en NAT | Fait |
+| Pare-feu FW1 : installation, interfaces, adresses, accès Internet | Fait |
+| Poste client du SOC : adresse par DHCP, accès Internet à travers FW1 | Fait |
+| Interface web d'administration | Fait |
+| Cinq autres réseaux (DMZ, AD, utilisateurs, etc.) | En cours : reliés aux deux pare-feu dans Fusion, adressage à faire |
+| Détection d'intrusion avec Suricata | À faire |
+| Second pare-feu FW2 : clone, nom et adresses propres, fonctionne avec FW1 | Fait |
+| Adresse virtuelle CARP : FW1 maître, FW2 en secours | Fait |
+| Basculement vers FW2 et retour sur FW1 | Fait |
+| Lien SYNC réservé aux deux pare-feu | Fait |
+| Synchronisation pfsync et XMLRPC | En cours |
+| Bastion d'administration JumpServer | À faire |
+
+## Problèmes résolus
+
+| Problème | Cause | Solution |
+|---|---|---|
+| pfSense ne démarre pas sur Mac M1 | pfSense CE vise les processeurs x86, Fusion sur Apple Silicon ne lance que de l'ARM | OPNsense en version ARM64, image convertie avec QEMU |
+| Programme tué au premier démarrage | Mémoire de la machine virtuelle insuffisante | Mémoire portée à 2 Go |
+| Interface web injoignable après l'ajout de six cartes | FreeBSD a renuméroté les cartes, le LAN a changé de réseau | Cartes identifiées par adresse MAC, interfaces réaffectées |
+| WAN sans adresse | Cartes WAN et LAN inversées | Réaffectation des interfaces dans la console |
+| Plages du WAN et du SOC qui se chevauchent | Le NAT par défaut de Fusion utilisait `192.168.10.0/24`, qui englobe le SOC en `192.168.10.0/26` | Réseau WAN dédié en `192.168.100.0/24` |
+| Noms de domaine non résolus quand FW1 est éteint | Le client n'utilisait que le DNS de FW1 | Adresse virtuelle distribuée comme passerelle et DNS |
+
+Le **[rapport complet](RAPPORT.md)** contient le récapitulatif de chaque phase, les commandes et les captures.
+
+## Ce que j'ai appris
+
+- **Tester comme un utilisateur.** Un ping réussi ne prouve pas que le service fonctionne : le DNS était en panne alors que 8.8.8.8 répondait.
+- **Ne pas se fier aux noms des cartes réseau.** Ils peuvent changer après un ajout de matériel. L'adresse MAC, elle, identifie la carte.
+- **Vérifier les plages d'adresses avant de relier deux réseaux.** Un chevauchement entre le WAN et le réseau interne rend le routage ambigu.
+- **Contrôler ce qu'un clone emporte avec lui :** adresses, nom, DHCP, mais aussi certificat.
+- **Ouvrir le strict nécessaire.** Le lien entre les deux pare-feu n'accepte que son propre réseau.
+
+## Limites actuelles
+
+- Seul le SOC accueille un client. Cinq autres zones restent à adresser.
+- Règles de filtrage par défaut, sans test de trafic bloqué.
+- Durée de l'interruption non mesurée. Sans pfsync, les connexions en cours ne sont pas transmises à FW2.
+- DHCP fourni par FW1 seul : s'il est éteint, un nouveau poste n'obtient pas d'adresse.
+- Image OPNsense ARM64 communautaire, réservée à un lab.
+
+## Contenu du dossier
+
+```
+├── README.md      Présentation du projet
+├── RAPPORT.md     Rapport détaillé, étape par étape
+└── captures/      Captures d'écran numérotées dans l'ordre du rapport
+```
+
+## Auteur
+
+[layesall19](https://github.com/layesall19), lab de cybersécurité.

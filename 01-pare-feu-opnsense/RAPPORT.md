@@ -1,0 +1,481 @@
+# Rapport : pare-feu OPNsense dans VMware Fusion sur Mac M1
+
+État au 30 décembre 2026. Ce rapport est complété à chaque étape. Il couvre pour l'instant l'installation et l'adressage du premier pare-feu, le raccordement d'un poste client, l'accès à l'interface web et le clonage vers un second pare-feu.
+
+## Sommaire
+
+- [Récapitulatif de la première phase](#récapitulatif-de-la-première-phase)
+- [Récapitulatif de la deuxième phase](#récapitulatif-de-la-deuxième-phase)
+
+1. [Objectif et choix techniques](#1-objectif-et-choix-techniques)
+2. [Plan d'adressage](#2-plan-dadressage)
+3. [Création du réseau SOC](#3-création-du-réseau-soc)
+4. [Préparation de l'image OPNsense](#4-préparation-de-limage-opnsense)
+5. [Création de la machine virtuelle FW1](#5-création-de-la-machine-virtuelle-fw1)
+6. [Premier démarrage et incidents](#6-premier-démarrage-et-incidents)
+7. [Adressage final de FW1](#7-adressage-final-de-fw1)
+8. [Poste client du SOC](#8-poste-client-du-soc)
+9. [Interface web d'administration](#9-interface-web-dadministration)
+10. [Clonage et adressage de FW2](#10-clonage-et-adressage-de-fw2)
+11. [Adresse virtuelle CARP](#11-adresse-virtuelle-carp)
+12. [Synchronisation des deux pare-feu](#12-synchronisation-des-deux-pare-feu)
+13. [Contrôles](#13-contrôles)
+14. [Limites et améliorations](#14-limites-et-améliorations)
+15. [Suite du projet](#15-suite-du-projet)
+
+## Récapitulatif de la première phase
+
+Phase du 21 au 22 décembre 2026. À la fin, un pare-feu OPNsense fonctionne sur le Mac M1 et protège un premier réseau interne, avec un poste client qui accède à Internet à travers lui.
+
+| Étape | Ce qui a été fait | Résultat | Détail |
+|---|---|---|---|
+| 1 | Choix d'OPNsense ARM64 à la place de pfSense | Compatible avec le Mac M1 | [Section 1](#1-objectif-et-choix-techniques) |
+| 2 | Création du réseau SOC, `vmnet2` | Réseau isolé, sans NAT ni DHCP de Fusion | [Section 3](#3-création-du-réseau-soc) |
+| 3 | Vérification et conversion de l'image avec QEMU | Empreinte conforme, disque `vmdk` prêt | [Section 4](#4-préparation-de-limage-opnsense) |
+| 4 | Création de la machine FW1 | 2 cœurs, 2 Go, deux cartes réseau | [Section 5](#5-création-de-la-machine-virtuelle-fw1) |
+| 5 | Résolution de trois incidents | Mémoire, ordre des cartes, conflit d'adresses | [Section 6](#6-premier-démarrage-et-incidents) |
+| 6 | Adressage de FW1 | WAN `192.168.100.128/24`, SOC `192.168.10.1/26` | [Section 7](#7-adressage-final-de-fw1) |
+| 7 | Raccordement d'un poste client Ubuntu | `192.168.10.21` reçue par DHCP, Internet joignable | [Section 8](#8-poste-client-du-soc) |
+| 8 | Ouverture de l'interface web | Tableau de bord de `FW1.internal` accessible | [Section 9](#9-interface-web-dadministration) |
+
+**Ce que cette phase a montré :**
+
+- vérifier l'architecture du processeur avant de choisir une image système ;
+- contrôler l'empreinte d'une image téléchargée avant de l'utiliser ;
+- ne jamais avoir des plages d'adresses qui se chevauchent des deux côtés d'un pare-feu ;
+- tester dans l'ordre : le pare-feu vers Internet, le client vers le pare-feu, puis le client vers Internet.
+
+## Récapitulatif de la deuxième phase
+
+Phase du 22 décembre 2026, en cours. Un second pare-feu est en place et fonctionne en même temps que le premier.
+
+| Étape | Ce qui a été fait | Résultat | Détail |
+|---|---|---|---|
+| 1 | Clonage complet de FW1 | Machine FW2 créée | [Section 10](#10-clonage-et-adressage-de-fw2) |
+| 2 | Nouvelle identité pour FW2 | `FW2.internal`, `192.168.10.2/26` | [Section 10](#10-clonage-et-adressage-de-fw2) |
+| 3 | Vérification du DHCP de FW2 | Aucune plage : FW1 reste seul à distribuer | [Section 10](#10-clonage-et-adressage-de-fw2) |
+| 4 | Démarrage des deux pare-feu ensemble | Tous deux répondent, Internet reste joignable | [Section 10](#10-clonage-et-adressage-de-fw2) |
+| 5 | Adresse virtuelle CARP `192.168.10.3` | FW1 maître, FW2 en secours | [Section 11](#11-adresse-virtuelle-carp) |
+| 6 | Arrêt de FW1 pendant un ping vers Internet | FW2 devient maître, 3 paquets perdus sur 366 | [Section 11](#11-adresse-virtuelle-carp) |
+| 7 | Redémarrage de FW1 | FW1 redevient maître, FW2 repasse en secours | [Section 11](#11-adresse-virtuelle-carp) |
+| 8 | Adresse virtuelle distribuée par le DHCP | Le client l'utilise comme passerelle et DNS | [Section 11](#11-adresse-virtuelle-carp) |
+| 9 | Nouveau test avec FW1 éteint | Les noms de domaine se résolvent toujours | [Section 11](#11-adresse-virtuelle-carp) |
+
+**Étape suivante :** synchroniser les deux pare-feu avec pfsync et XMLRPC.
+
+## 1. Objectif et choix techniques
+
+Le projet consiste à segmenter un réseau d'entreprise en plusieurs zones et à contrôler le trafic entre elles avec un pare-feu. À terme, deux pare-feu se relaieront en cas de panne, et Suricata surveillera le trafic.
+
+Une solution courante pour ce type de lab est pfSense dans VMware Workstation, sur un PC. Ici, la machine hôte est un Mac M1 avec 16 Go de mémoire, donc un processeur ARM. Deux contraintes en découlent :
+
+- pfSense CE est prévu pour les processeurs x86 ;
+- VMware Fusion sur Apple Silicon ne lance que des systèmes ARM.
+
+Le choix s'est porté sur **OPNsense**, issu de pfSense, qui reprend les mêmes notions : interfaces, règles, NAT, DHCP et CARP. L'image ARM64 utilisée est [construite par la communauté](https://github.com/maurice-w/opnsense-vm-images). Elle n'est pas officielle, ce qui convient à un lab mais pas à une production.
+
+## 2. Plan d'adressage
+
+| Réseau | Plage | FW1 | FW2 | Adresse virtuelle | État |
+|---|---|---|---|---|---|
+| WAN | 192.168.100.0/24 | DHCP (.128) | DHCP (.129) | aucune | **En place** |
+| SOC | 192.168.10.0/26 | .1 | .2 | .3 | **En place** |
+| LANDOCKER | 192.168.60.0/28 | .1 | .2 | .3 | `vmnet4` créé, adressage à faire |
+| DMZ | 192.168.20.0/28 | .1 | .2 | .3 | `vmnet5` créé, adressage à faire |
+| Active Directory | 192.168.30.0/26 | .1 | .2 | .3 | `vmnet6` créé, adressage à faire |
+| USERS | 192.168.50.0/24 | .1 | .2 | .3 | `vmnet7` créé, adressage à faire |
+| HONEYPOT | 192.168.40.0/28 | .1 | .2 | .3 | `vmnet9` créé, adressage à faire |
+| SYNC | 172.16.1.0/24 | .2 | .3 | aucune | **En place** |
+
+L'adresse virtuelle sert de passerelle aux postes clients. Elle passe d'un pare-feu à l'autre en cas de panne, sans rien changer sur les postes. Seul le SOC l'utilise pour l'instant.
+
+## 3. Création du réseau SOC
+
+Un réseau personnalisé de Fusion se comporte comme un switch virtuel. `vmnet2` porte le réseau SOC, avec trois options à désactiver :
+
+| Option | Pourquoi la désactiver |
+|---|---|
+| NAT | La seule sortie vers Internet doit être le pare-feu |
+| Connexion de l'hôte Mac | Le Mac ne doit pas se trouver dans la zone isolée |
+| DHCP | C'est le pare-feu qui distribue les adresses |
+
+![Réglages du réseau vmnet2 dans Fusion](captures/01-reseau-soc-vmnet2.png)
+
+*Les trois options sont désactivées. La valeur grisée `192.168.71.0` est générée par Fusion et ne sert pas ici : c'est le pare-feu qui porte l'adressage du SOC.*
+
+Les six autres réseaux du plan ont été créés ensuite, un par zone. Seul SYNC est adressé pour l'instant (section 12) :
+
+![Liste des réseaux créés dans Fusion](captures/26-reseaux-fusion-crees.png)
+
+*La capture montre la liste complète et les réglages de `vmnet10`, prévu pour la synchronisation des deux pare-feu. Les réglages des cinq autres restent à contrôler.*
+
+Six cartes réseau ont ensuite été ajoutées à FW1, puis à FW2. Chaque pare-feu en compte désormais huit :
+
+![Les huit cartes réseau de FW1](captures/27-fw1-huit-cartes-reseau.png)
+
+*L'écran de FW2 est identique.*
+
+Cette vue ne dit pas à quel réseau chaque carte est reliée. Or l'ordre doit être le même sur les deux pare-feu, sinon la synchronisation mélangerait les réseaux. Il est donc lu directement dans les fichiers de configuration des deux machines (`.vmx`) :
+
+```bash
+grep -E '^ethernet[0-9]+\.vnet' FW1.vmx | sort
+```
+
+![Réseau relié à chaque carte de FW1 et FW2](captures/28-vmnet-des-huit-cartes.png)
+
+*Les deux listes sont identiques. Commandes simplifiées ci-dessus ; le fichier de FW1 porte le nom donné par Fusion à la création, « ARM FreeBSD 15 64 bits ».*
+
+| Carte Fusion | Réseau | Zone |
+|---|---|---|
+| `ethernet0` | `vmnet3` | WAN |
+| `ethernet1` | `vmnet2` | SOC |
+| `ethernet2` | `vmnet4` | LANDOCKER |
+| `ethernet3` | `vmnet5` | DMZ |
+| `ethernet4` | `vmnet6` | Active Directory |
+| `ethernet5` | `vmnet7` | USERS |
+| `ethernet6` | `vmnet9` | HONEYPOT |
+| `ethernet7` | `vmnet10` | SYNC |
+
+## 4. Préparation de l'image OPNsense
+
+L'image est fournie au format `qcow2`, que Fusion ne lit pas. Elle est donc vérifiée, agrandie, puis convertie en `vmdk` sur le Mac.
+
+```bash
+brew install qemu
+cd ~/Downloads
+
+# Vérifier l'intégrité du téléchargement
+shasum -a 256 OPNsense-26.7-ufs-efi-vm-aarch64.qcow2.bz2
+
+# Décompresser, agrandir à 20 Go, convertir pour VMware
+bunzip2 -k OPNsense-26.7-ufs-efi-vm-aarch64.qcow2.bz2
+qemu-img resize OPNsense-26.7-ufs-efi-vm-aarch64.qcow2 20G
+qemu-img convert -p -f qcow2 -O vmdk \
+  OPNsense-26.7-ufs-efi-vm-aarch64.qcow2 OPNsense-FW1.vmdk
+```
+
+Empreinte SHA-256 obtenue, à comparer à celle de la [page de publication de l'image](https://github.com/maurice-w/opnsense-vm-images/releases/tag/26.7) :
+
+```
+bb1868bf63ae29cd124538901a8c803fcd2ea35e1d092331a3b6845cf12f7e2b
+```
+
+![Vérification de l'empreinte et conversion de l'image](captures/02-image-verifiee-et-convertie.png)
+
+*La première commande `shasum` échoue car le fichier n'était pas encore présent dans le dossier. La seconde donne l'empreinte ci-dessus.*
+
+## 5. Création de la machine virtuelle FW1
+
+La machine est créée autour du disque converti. OPNsense y est déjà installé, il n'y a donc pas d'image ISO à démarrer.
+
+| Réglage | Valeur |
+|---|---|
+| Système invité | FreeBSD 15, ARM 64 bits |
+| Disque | `OPNsense-FW1.vmdk`, copie séparée, 20 Go, NVMe |
+| Processeurs et mémoire | 2 cœurs, 2048 Mo |
+| Carte réseau 1 | WAN |
+| Carte réseau 2 | SOC (`vmnet2`) |
+
+La copie séparée garde le disque d'origine intact, ce qui permet de repartir de zéro sans nouveau téléchargement.
+
+![Choix du disque virtuel existant](captures/03-vm-disque-existant.png)
+
+![Les deux cartes réseau de FW1](captures/04-vm-deux-cartes-reseau.png)
+
+## 6. Premier démarrage et incidents
+
+### 6.1 Mémoire insuffisante
+
+**Symptôme.** Au premier démarrage, le système tue un processus PHP et la génération des modèles de configuration échoue.
+
+```
+Generating configuration: templates...failed
+pid 428 (php), jid 0, uid 0, was killed: failed to reclaim memory
+```
+
+![Processus tué faute de mémoire](captures/05-incident-memoire.png)
+
+**Correction.** Arrêt de la machine et mémoire réglée à 2048 Mo. Au démarrage suivant, OPNsense 26.7 se lance jusqu'à l'écran de connexion.
+
+### 6.2 Cartes WAN et LAN inversées
+
+**Symptôme.** Le WAN n'a pas d'adresse. OPNsense a affecté le LAN à `em0` et le WAN à `em1`, à l'inverse du câblage voulu.
+
+![LAN sur em0 et WAN sur em1](captures/06-incident-cartes-inversees.png)
+
+**Correction.** Option `1) Assign interfaces` de la console : ni LAGG, ni VLAN, WAN sur `em0`, LAN sur `em1`. LAGG sert à regrouper plusieurs cartes et VLAN à partager une carte entre plusieurs réseaux. Aucun des deux n'est utile quand chaque réseau a sa propre carte.
+
+### 6.3 Conflit d'adresses entre le WAN et le SOC
+
+**Symptôme.** Le WAN reçoit `192.168.10.137/24`. Son réseau, `192.168.10.0/24`, englobe entièrement celui prévu pour le SOC, `192.168.10.0/26` (adresses .0 à .63).
+
+![La plage du WAN englobe celle du SOC](captures/07-incident-conflit-adresses.png)
+
+**Cause.** Le NAT par défaut de Fusion distribuait des adresses en `192.168.10.x`. Avec deux réseaux qui se chevauchent, les adresses .0 à .63 existent des deux côtés : le pare-feu suit la route la plus précise, celle du SOC, et ne peut plus joindre une machine du WAN qui porterait une de ces adresses.
+
+**Correction.** Le plan d'adressage du SOC est conservé et c'est le WAN qui change. Un réseau dédié, `vmnet3`, est créé en `192.168.100.0/24` avec NAT et DHCP, puis relié à la première carte de FW1. Contrairement au SOC, ce réseau représente l'extérieur : c'est donc Fusion qui fournit l'adresse et la sortie vers Internet.
+
+![Réglages du réseau vmnet3 dans Fusion](captures/08-reseau-wan-vmnet3.png)
+
+Après redémarrage, le WAN obtient `192.168.100.128/24`.
+
+![WAN dans une plage distincte](captures/09-wan-corrige.png)
+
+### 6.4 Interfaces renumérotées après l'ajout de six cartes
+
+*Incident du 29 décembre, corrigé et vérifié le 30.*
+
+**Symptôme.** Après l'ajout des six cartes de la section 3, l'interface web de FW1 ne répond plus depuis le poste client.
+
+**Cause.** FreeBSD numérote les cartes dans l'ordre où il les détecte, pas dans l'ordre de Fusion. L'ajout a donc décalé les noms : `em1`, qui portait le SOC, est devenu la carte reliée à LANDOCKER. OPNsense a gardé le LAN sur `em1`, donc sur le mauvais réseau.
+
+![Les cartes vues par OPNsense](captures/29-incident-cartes-renumerotees.png)
+
+**Diagnostic.** L'adresse MAC ne dépend pas de la numérotation. En comparant celles de Fusion (fichier `.vmx`) et celles d'OPNsense, on retrouve la vraie place de chaque carte :
+
+| Réseau | MAC sur FW1 (fin) | MAC sur FW2 (fin) | Nom dans FreeBSD | Interface OPNsense |
+|---|---|---|---|---|
+| WAN | `68` | `1d` | `em0` | WAN |
+| SOC | `72` | `27` | `em3` | LAN |
+| LANDOCKER | `7c` | `31` | `em1` | OPT1 |
+| DMZ | `86` | `3b` | `em4` | OPT2 |
+| Active Directory | `90` | `45` | `em6` | OPT3 |
+| USERS | `9a` | `4f` | `em7` | OPT4 |
+| HONEYPOT | `a4` | `59` | `em2` | OPT5 |
+| SYNC | `ae` | `63` | `em5` | OPT6 |
+
+**Correction.** L'option `1) Assign interfaces` de la console réaffecte les huit interfaces selon ce tableau. OPT1 gardait encore l'ancienne adresse du LAN, `192.168.10.1/26` ; ce doublon a disparu à la vérification suivante.
+
+![Interfaces de FW1 après correction](captures/30-fw1-interfaces-corrigees.png)
+
+L'interface web s'ouvre de nouveau sur `192.168.10.1`.
+
+**Même opération sur FW2.** Ses cartes ont leurs propres adresses MAC, différentes de celles de FW1, mais FreeBSD les a numérotées dans le même ordre. Les huit interfaces ont donc reçu la même affectation, avec le LAN en `192.168.10.2/26`. Cette symétrie est nécessaire pour la synchronisation.
+
+## 7. Adressage final de FW1
+
+L'option `2) Set interface IP address` donne au LAN son adresse fixe dans le SOC. Un pare-feu garde une adresse fixe côté interne, car les postes l'utilisent comme passerelle.
+
+| Interface | Carte | Réseau Fusion | Adresse |
+|---|---|---|---|
+| WAN | `em0` | `vmnet3` | 192.168.100.128/24 (DHCP) |
+| LAN (SOC) | `em1`, puis `em3` ([section 6.4](#64-interfaces-renumérotées-après-lajout-de-six-cartes)) | `vmnet2` | 192.168.10.1/26 (fixe) |
+
+![Adresses finales de FW1](captures/10-fw1-adresses-finales.png)
+
+L'interface web est annoncée sur `https://192.168.10.1`. Elle est ouverte depuis le poste client à la section 9.
+
+L'option `7) Ping host` confirme que FW1 sort sur Internet par son WAN : les 3 paquets envoyés à `8.8.8.8` reviennent, sans perte, en 8,9 ms en moyenne.
+
+![Ping de 8.8.8.8 depuis FW1](captures/11-fw1-ping-internet.png)
+
+## 8. Poste client du SOC
+
+Une machine Ubuntu avec bureau, nommée `FW-ROUTER-01`, sert de poste client. Malgré son nom, elle ne route rien : elle est simplement reliée à `vmnet2`. Le serveur DHCP de FW1 distribue les adresses de `192.168.10.20` à `192.168.10.50`, ce qui laisse les premières adresses aux pare-feu et aux serveurs.
+
+```bash
+ip -br a
+ping -c 3 192.168.10.1   # la passerelle, FW1
+ping -c 3 8.8.8.8        # Internet, à travers FW1
+```
+
+![Adresse et pings du poste client](captures/12-client-soc-dhcp-et-pings.png)
+
+Le client reçoit `192.168.10.21/26`. Comme le DHCP de Fusion est désactivé sur ce réseau, l'adresse vient bien de FW1.
+
+Les deux pings aboutissent sans perte. Les réponses de `8.8.8.8` arrivent avec un TTL de 127, contre 128 depuis FW1 (section 7). Chaque routeur traversé retire 1 au TTL : le trafic du client passe donc par un saut de plus, le pare-feu.
+
+## 9. Interface web d'administration
+
+L'interface web s'ouvre depuis le navigateur du poste client, à l'adresse `https://192.168.10.1`. Le Mac hôte n'est pas relié au SOC et n'y a donc pas accès : l'administration se fait depuis la zone interne.
+
+Le navigateur affiche « Non sécurisé » car le certificat de FW1 est auto-signé. C'est attendu dans un lab. En production, il faudrait un certificat émis par une autorité reconnue.
+
+![Nom et adresses de FW1 dans le tableau de bord](captures/13-interface-web-tableau-de-bord.png)
+
+Le tableau de bord confirme la configuration faite en console :
+
+- le pare-feu porte le nom `FW1.internal`, qui le distinguera du futur FW2 ;
+- le WAN est en `192.168.100.128/24` et le LAN en `192.168.10.1/26`, tous deux actifs.
+
+## 10. Clonage et adressage de FW2
+
+FW2 est un clone complet de FW1, avec les mêmes ressources : 2 cœurs et 2 Go de mémoire. Le clonage évite de refaire l'installation, mais il copie aussi l'identité de FW1. Il faut donc changer l'adresse du clone avant de faire fonctionner les deux pare-feu ensemble, sinon ils se disputeraient `192.168.10.1`.
+
+FW2 est donc démarré seul, FW1 éteint. L'option `2) Set interface IP address` de la console lui donne sa propre adresse dans le SOC, puis son nom est changé dans l'interface web :
+
+| Élément | FW1 | FW2 |
+|---|---|---|
+| Nom | `FW1.internal` | `FW2.internal` |
+| WAN (`em0`, DHCP) | 192.168.100.128/24 | 192.168.100.129/24 |
+| LAN (`em1`, fixe) | 192.168.10.1/26 | 192.168.10.2/26 |
+
+![Nom et adresses de FW2 dans le tableau de bord](captures/14-fw2-tableau-de-bord.png)
+
+Avant de rallumer FW1, il faut aussi s'assurer que FW2 ne distribue pas d'adresses : deux serveurs DHCP non coordonnés sur le même réseau pourraient donner la même adresse à deux machines. Aucune plage DHCP n'est définie sur FW2, FW1 reste donc le seul à en distribuer dans le SOC.
+
+![Aucune plage DHCP sur FW2](captures/15-fw2-sans-plage-dhcp.png)
+
+FW1 est ensuite rallumé. Depuis le poste client, les deux pare-feu et Internet répondent, 3 paquets sur 3 à chaque fois :
+
+![Pings vers FW1, FW2 et Internet](captures/16-deux-pare-feu-ensemble.png)
+
+Les deux pare-feu cohabitent donc sans conflit d'adresse. Ils ne se remplacent pas encore : le client passe par une seule passerelle, et rien ne bascule si elle tombe.
+
+*Reste à traiter : le certificat web de FW2 a la même empreinte que celui de FW1. Il est à régénérer pour que chaque pare-feu ait le sien.*
+
+## 11. Adresse virtuelle CARP
+
+*Le basculement fonctionne dans les deux sens, résolution de noms comprise après correction.*
+
+CARP permet à deux pare-feu de partager une adresse IP. Un seul la porte à un instant donné, le maître. L'autre attend et la reprend s'il n'entend plus le maître. Les postes utilisent cette adresse comme passerelle et n'ont rien à changer en cas de panne.
+
+![Schéma : l'adresse virtuelle passe de FW1 à FW2](captures/00-schema-basculement.png)
+
+| Paramètre | FW1 | FW2 | Rôle |
+|---|---|---|---|
+| Adresse virtuelle | 192.168.10.3/26 | 192.168.10.3/26 | La future passerelle du SOC |
+| VHID | 1 | 1 | Identifie le groupe, identique des deux côtés |
+| Fréquence de base | 1 | 1 | Une annonce par seconde environ |
+| Décalage (skew) | 0 | 100 | Le plus faible est prioritaire : FW1 doit être le maître |
+
+Le mot de passe CARP doit aussi être le même sur les deux pare-feu.
+
+Une fois les réglages appliqués, chaque pare-feu prend le rôle attendu. FW1 est maître :
+
+![FW1 en MASTER](captures/17-carp-fw1-master.png)
+
+FW2 est en secours :
+
+![FW2 en BACKUP](captures/18-carp-fw2-backup.png)
+
+Un seul maître signifie que FW2 reçoit bien les annonces de FW1. Sinon, les deux pare-feu se croiraient maîtres en même temps. Les annonces CARP passent donc entre deux machines virtuelles dans Fusion sur puce Apple, ce qui était le point le plus incertain du projet.
+
+### Test de basculement
+
+Le client utilise d'abord l'adresse virtuelle comme passerelle. Ce réglage est provisoire : il disparaît au redémarrage, et à ce stade le DHCP distribue encore `192.168.10.1`.
+
+```bash
+sudo ip route replace default via 192.168.10.3
+```
+
+![Le client joint l'adresse virtuelle et l'utilise comme passerelle](captures/19-client-passerelle-virtuelle.png)
+
+Un ping continu vers `8.8.8.8` est ensuite lancé, puis FW1 est éteint pendant le ping :
+
+![Statistiques du ping](captures/20-basculement-ping.png)
+
+Sur 366 paquets envoyés en six minutes environ, 363 ont reçu une réponse, soit 3 perdus (0,8 %). Les captures ne montrent pas à quel moment ces paquets ont été perdus : la durée exacte de l'interruption n'est donc pas mesurée.
+
+FW1 toujours éteint, FW2 est passé de BACKUP à MASTER :
+
+![FW2 devenu MASTER](captures/21-basculement-fw2-master.png)
+
+Une fois FW1 rallumé, il est redevenu MASTER et FW2 est repassé en BACKUP. Les deux écrans sont identiques à ceux du début de cette section et ne sont donc pas répétés. Le retour a été vérifié par l'état des pare-feu, sans ping continu : les pertes éventuelles à ce moment-là ne sont pas mesurées.
+
+### Problème trouvé et corrigé : la résolution de noms
+
+Le ping vers `8.8.8.8` passe, mais avec FW1 éteint le client ne sait plus traduire un nom de domaine :
+
+![Échec de la résolution de noms avec FW1 éteint](captures/22-dns-en-panne-fw1-eteint.png)
+
+- **Cause :** le DHCP de FW1 donne au client un seul serveur DNS, `192.168.10.1`, c'est-à-dire FW1 lui-même. L'adresse virtuelle protège la passerelle, pas ce service.
+- **Conséquence :** pour un utilisateur, la navigation web s'arrête, alors que le ping laisse croire que tout fonctionne.
+- **Correction :** distribuer `192.168.10.3` comme passerelle et comme serveur DNS dans le DHCP de FW1.
+
+![Options DHCP pointant vers l'adresse virtuelle](captures/23-options-dhcp-adresse-virtuelle.png)
+
+Après renouvellement de son adresse, le client reçoit `192.168.10.3` comme passerelle et comme DNS. La route ajoutée à la main n'est plus nécessaire :
+
+![Passerelle et DNS reçus par le client](captures/24-client-passerelle-et-dns-virtuels.png)
+
+Le test est refait avec FW1 éteint. Le cache DNS du client est vidé juste avant, pour que la réponse vienne bien de FW2 et non d'une recherche précédente :
+
+```bash
+ping -c 2 192.168.10.1
+resolvectl flush-caches
+ping -c 3 google.com
+```
+
+![FW1 injoignable, google.com résolu et joignable](captures/25-dns-retabli-fw1-eteint.png)
+
+FW1 ne répond plus, et `google.com` est résolu et joignable. Une limite demeure : le DHCP n'existe que sur FW1.
+
+## 12. Synchronisation des deux pare-feu
+
+### 12.1 Lien SYNC
+
+pfsync et XMLRPC utilisent un réseau réservé aux deux pare-feu, `vmnet10`. Il n'a ni passerelle, ni DHCP, ni adresse virtuelle : aucun client ne s'en sert.
+
+| Pare-feu | Interface | Adresse SYNC |
+|---|---|---|
+| FW1 | `em5` (OPT6) | 172.16.1.2/24 |
+| FW2 | `em5` (OPT6) | 172.16.1.3/24 |
+
+OPNsense bloque par défaut tout le trafic entrant sur une nouvelle interface. Une règle identique est donc créée sur les deux pare-feu. Sa source et sa destination sont limitées au réseau SYNC : elle n'ouvre rien vers les autres zones.
+
+![Règle SYNC sur FW1](captures/31-regle-sync-fw1.png)
+
+L'option `7) Ping host` de la console confirme que chaque pare-feu joint l'autre :
+
+![Pings entre les deux pare-feu](captures/32-pings-sync.png)
+
+*pfsync et XMLRPC restent à configurer sur ce lien.*
+
+## 13. Contrôles
+
+| Contrôle | Résultat attendu | Résultat observé |
+|---|---|---|
+| Intégrité de l'image | Empreinte identique à la référence | **Conforme** (section 4) |
+| Isolement du réseau SOC | NAT, hôte et DHCP désactivés sur `vmnet2` | **Conforme** (section 3) |
+| Liaison des huit cartes | Mêmes réseaux et même ordre sur FW1 et FW2 | **Conforme** (section 3) |
+| Affectation des cartes | WAN sur `em0`, LAN sur `em1` | **Conforme** (section 7) |
+| Adresse WAN de FW1 | Adresse reçue par DHCP, hors plage SOC | **Conforme** : 192.168.100.128/24 |
+| Adresse SOC de FW1 | 192.168.10.1/26 | **Conforme** (section 7) |
+| Accès Internet depuis FW1 | Réponse au ping | **Conforme** : 3 paquets sur 3 (section 7) |
+| DHCP du SOC | Un client reçoit une adresse de FW1 | **Conforme** : 192.168.10.21/26 (section 8) |
+| Accès Internet depuis le SOC | Réponse au ping, à travers FW1 | **Conforme** : 3 paquets sur 3 (section 8) |
+| Interface web | Accessible depuis le SOC | **Conforme** (section 9) |
+| Suricata | Service actif, règles chargées | À faire |
+| Clonage de FW1 en FW2 | Nom et adresses propres, aucun doublon | **Conforme** (section 10), certificat à régénérer |
+| DHCP unique dans le SOC | Aucune plage DHCP sur FW2 | **Conforme** (section 10) |
+| FW1 et FW2 allumés ensemble | Les deux répondent au client | **Conforme** : 3 paquets sur 3 chacun (section 10) |
+| Lien SYNC | Ping dans les deux sens | **Conforme** : 3 paquets sur 3 dans chaque sens (section 12) |
+| pfsync | Connexion de test visible sur FW2 | À faire |
+| XMLRPC | Règle de test répliquée sur FW2 | À faire |
+| CARP au repos | FW1 maître, FW2 en secours | **Conforme** : FW1 MASTER, FW2 BACKUP (section 11) |
+| Basculement | FW2 prend le relais, le trafic reprend | **Conforme** : FW2 MASTER, 363 réponses sur 366 (section 11) |
+| Résolution de noms avec FW1 éteint | Les noms de domaine se résolvent toujours | Non conforme au premier test, **conforme** après correction (section 11) |
+| Retour de FW1 | FW1 redevient maître, FW2 repasse en secours | **Conforme** (section 11) |
+
+## 14. Limites et améliorations
+
+| Limite | Conséquence | Amélioration prévue |
+|---|---|---|
+| Règles de filtrage par défaut | Le pare-feu route, mais aucune politique de sécurité n'a été définie | Écrire des règles par zone, n'autoriser que le nécessaire |
+| Aucun test de trafic bloqué | L'efficacité du filtrage n'est pas prouvée | Tester un accès interdit et montrer le blocage dans les journaux |
+| Isolement du SOC vérifié par les réglages seulement | L'absence d'accès depuis le Mac n'est pas démontrée | Tenter l'accès depuis le Mac et constater l'échec |
+| DHCP fourni par FW1 seul | FW1 éteint, un nouveau poste n'obtient pas d'adresse | Étudier la redondance du DHCP |
+| IPv6 actif sur le WAN mais absent du plan | Un trafic non prévu pourrait échapper aux règles IPv4 | Le désactiver ou le filtrer explicitement |
+| Aucune sauvegarde de la configuration | Une erreur oblige à tout refaire | Exporter la configuration, sans la publier car elle contient des secrets |
+| Image communautaire | L'empreinte prouve un téléchargement intact, pas la fiabilité de l'auteur | Réserver cette image au lab |
+
+## 15. Suite du projet
+
+1. Renforcer la protection du compte d'administration.
+2. Configurer pfsync et XMLRPC sur le lien SYNC.
+3. Mesurer la durée de l'interruption, à l'aller et au retour.
+4. Régénérer le certificat web de FW2.
+5. Adresser les cinq autres réseaux et les règles de filtrage.
+6. Activer Suricata, d'abord en détection seule pour éviter de bloquer du trafic légitime.
+7. Installer le bastion JumpServer.
+
+Trois mécanismes assureront la haute disponibilité :
+
+- **CARP** partage une adresse IP virtuelle entre les deux pare-feu ;
+- **pfsync** copie l'état des connexions en cours vers le second ;
+- **XMLRPC** recopie la configuration du premier vers le second.
+
+---
+
+*Les titres, encadrés et notes ont été ajoutés autour de captures réelles, parfois recadrées. Les résultats affichés ne sont pas modifiés. Le nom de la machine hôte, tout ou partie des adresses MAC, les valeurs IPv6 locales et les empreintes de certificat sont masqués.*
