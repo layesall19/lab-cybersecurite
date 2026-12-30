@@ -1,6 +1,6 @@
 # Rapport : pare-feu OPNsense dans VMware Fusion sur Mac M1
 
-État au 30 décembre 2026. Ce rapport est complété à chaque étape. Il couvre pour l'instant l'installation et l'adressage du premier pare-feu, le raccordement d'un poste client, l'accès à l'interface web et le clonage vers un second pare-feu.
+État au 30 décembre 2026. Ce rapport est complété à chaque étape. Il couvre pour l'instant l'installation et l'adressage du premier pare-feu, le raccordement d'un poste client, l'accès à l'interface web, le clonage vers un second pare-feu, la haute disponibilité et la détection d'intrusion sur le réseau SOC.
 
 ## Sommaire
 
@@ -20,9 +20,10 @@
 10. [Clonage et adressage de FW2](#10-clonage-et-adressage-de-fw2)
 11. [Adresse virtuelle CARP](#11-adresse-virtuelle-carp)
 12. [Synchronisation des deux pare-feu](#12-synchronisation-des-deux-pare-feu)
-13. [Contrôles](#13-contrôles)
-14. [Limites et améliorations](#14-limites-et-améliorations)
-15. [Suite du projet](#15-suite-du-projet)
+13. [Détection d'intrusion avec Suricata](#13-détection-dintrusion-avec-suricata)
+14. [Contrôles](#14-contrôles)
+15. [Limites et améliorations](#15-limites-et-améliorations)
+16. [Suite du projet](#16-suite-du-projet)
 
 ## Récapitulatif de la première phase
 
@@ -64,7 +65,7 @@ Phase du 22 décembre 2026. Un second pare-feu est en place et fonctionne en mê
 
 ## Récapitulatif de la troisième phase
 
-Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu partagent maintenant l'état de leurs connexions, et FW1 envoie sa configuration à FW2.
+Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu partagent maintenant l'état de leurs connexions, FW1 envoie sa configuration à FW2, et Suricata surveille le réseau SOC sur chacun d'eux.
 
 | Étape | Ce qui a été fait | Résultat | Détail |
 |---|---|---|---|
@@ -73,12 +74,13 @@ Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu partagent mai
 | 3 | Lien SYNC réservé aux deux pare-feu | Ping réussi dans les deux sens | [Section 12](#12-synchronisation-des-deux-pare-feu) |
 | 4 | Synchronisation des états avec pfsync | Une connexion passée par FW1 est visible sur FW2 | [Section 12](#12-synchronisation-des-deux-pare-feu) |
 | 5 | Recopie de la configuration avec XMLRPC | Un alias créé sur FW1 apparaît sur FW2 | [Section 12](#12-synchronisation-des-deux-pare-feu) |
+| 6 | Détection d'intrusion avec Suricata, sans blocage | Un motif de test déclenche des alertes sur FW1 et sur FW2 | [Section 13](#13-détection-dintrusion-avec-suricata) |
 
-**Étape suivante :** détecter les intrusions avec Suricata, en détection seule.
+**Étape suivante :** adresser les cinq autres réseaux, puis écrire les règles de filtrage.
 
 ## 1. Objectif et choix techniques
 
-Le projet consiste à segmenter un réseau d'entreprise en plusieurs zones et à contrôler le trafic entre elles avec un pare-feu. À terme, deux pare-feu se relaieront en cas de panne, et Suricata surveillera le trafic.
+Le projet consiste à segmenter un réseau d'entreprise en plusieurs zones et à contrôler le trafic entre elles avec un pare-feu. À terme, chacune des zones aura deux pare-feu qui se relaient en cas de panne, et Suricata surveillera leur trafic.
 
 Une solution courante pour ce type de lab est pfSense dans VMware Workstation, sur un PC. Ici, la machine hôte est un Mac M1 avec 16 Go de mémoire, donc un processeur ARM. Deux contraintes en découlent :
 
@@ -471,7 +473,51 @@ Les adresses virtuelles font partie des éléments recopiés. Si FW2 avait reçu
 
 **Point de sécurité.** La synchronisation utilise le compte `root`, et l'option « Vérifier le pair » n'est pas cochée : FW1 ne contrôle pas le certificat de FW2. Le réseau SYNC isolé réduit ce risque, sans le supprimer.
 
-## 13. Contrôles
+## 13. Détection d'intrusion avec Suricata
+
+Le filtrage décide quel trafic passe. Suricata examine le contenu de ce trafic et signale ce qui ressemble à une attaque connue. Il est intégré à OPNsense, dans `Services > Détection d'Intrusion`.
+
+### 13.1 Réglages
+
+Trois choix ont été faits :
+
+- **Détection seule (IDS).** Suricata alerte mais ne bloque rien. Une règle trop large pourrait sinon couper du trafic légitime.
+- **Une seule interface, le LAN.** C'est le réseau SOC, le seul qui accueille un client pour l'instant.
+- **Une seule liste de signatures**, `emerging-attack_response`. Le pare-feu n'a que 2 Go de mémoire, et chaque liste en consomme.
+
+![Réglages de Suricata sur FW1 et FW2](captures/38-suricata-parametres.png)
+
+Sur FW1, au premier essai, la liste restait « non installé » : sa ligne était cochée, mais la liste n'était pas activée. Une fois activée puis téléchargée, elle affiche sa date de mise à jour.
+
+![Service démarré et règles chargées sur FW1](captures/39-suricata-regles.png)
+
+### 13.2 Test de détection
+
+**Premier essai, sans résultat.** Le site de test `testmynids.org`, souvent cité pour cet usage, n'a rien déclenché : le domaine est à vendre et ne renvoie plus la réponse attendue.
+
+**Second essai, sans dépendre d'Internet.** La règle 2100498 recherche le texte `uid=0(root)`, la réponse d'un système Linux quand une commande est exécutée en administrateur. Le client envoie donc un ping qui contient ce texte, écrit en hexadécimal :
+
+```bash
+ping -c 3 -p 7569643d3028726f6f7429 192.168.10.1
+```
+
+![Ping de test et alertes sur FW1](captures/40-suricata-alerte-fw1.png)
+
+Suricata signale le motif dans les deux sens, car la réponse à un ping recopie le contenu de la demande. L'action `allowed` confirme que le trafic est signalé sans être bloqué. L'écran compte 12 alertes, alors que trois pings en expliquent six : l'origine des six autres n'a pas été vérifiée.
+
+### 13.3 Vérification séparée sur FW2
+
+FW2 a reçu les mêmes réglages que FW1, saisis à part : rien ne garantit que la synchronisation recopie l'état de Suricata. Il est donc aussi testé à part.
+
+Le même ping, envoyé vers `192.168.10.2`, n'a d'abord donné aucune alerte. Les règles étaient pourtant téléchargées. La cause : la case « Activé » de Suricata n'avait pas été cochée sur FW2. Après correction, trois pings donnent six alertes :
+
+![Alertes sur FW2](captures/41-suricata-alertes-fw2.png)
+
+**À retenir.** Une liste d'alertes vide a deux explications : il ne se passe rien, ou la détection ne fonctionne pas. Seul un test volontaire permet de les distinguer.
+
+**Ce que ces tests ne prouvent pas.** FW2 a été testé alors que FW1 était allumé, pas après une panne. Le motif envoyé est inoffensif : il valide la chaîne de détection, pas la capacité à repérer une véritable attaque.
+
+## 14. Contrôles
 
 | Contrôle | Résultat attendu | Résultat observé |
 |---|---|---|
@@ -485,7 +531,6 @@ Les adresses virtuelles font partie des éléments recopiés. Si FW2 avait reçu
 | DHCP du SOC | Un client reçoit une adresse de FW1 | **Conforme** : 192.168.10.21/26 (section 8) |
 | Accès Internet depuis le SOC | Réponse au ping, à travers FW1 | **Conforme** : 3 paquets sur 3 (section 8) |
 | Interface web | Accessible depuis le SOC | **Conforme** (section 9) |
-| Suricata | Service actif, règles chargées | À faire |
 | Clonage de FW1 en FW2 | Nom et adresses propres, aucun doublon | **Conforme** (section 10), certificat à régénérer |
 | DHCP unique dans le SOC | Aucune plage DHCP sur FW2 | **Conforme** (section 10) |
 | FW1 et FW2 allumés ensemble | Les deux répondent au client | **Conforme** : 3 paquets sur 3 chacun (section 10) |
@@ -496,8 +541,14 @@ Les adresses virtuelles font partie des éléments recopiés. Si FW2 avait reçu
 | Basculement | FW2 prend le relais, le trafic reprend | **Conforme** : FW2 MASTER, 363 réponses sur 366 (section 11) |
 | Résolution de noms avec FW1 éteint | Les noms de domaine se résolvent toujours | Non conforme au premier test, **conforme** après correction (section 11) |
 | Retour de FW1 | FW1 redevient maître, FW2 repasse en secours | **Conforme** (section 11) |
+| Suricata sur FW1 | Service actif, règles chargées, alerte sur un motif de test | **Conforme** (section 13) |
+| Suricata sur FW2 | Alerte sur le même motif | **Conforme** : 3 pings, 6 alertes (section 13) |
+| Suricata après un basculement | Alerte sur FW2 quand FW1 est éteint | À faire |
+| Cinq autres réseaux | Adresses propres et adresse virtuelle sur chaque réseau | À faire |
+| Règle de blocage | Trafic interdit bloqué et visible dans les journaux | À faire |
+| Test final de panne | Toutes les zones basculent, durée d'interruption mesurée | À faire |
 
-## 14. Limites et améliorations
+## 15. Limites et améliorations
 
 | Limite | Conséquence | Amélioration prévue |
 |---|---|---|
@@ -507,18 +558,21 @@ Les adresses virtuelles font partie des éléments recopiés. Si FW2 avait reçu
 | DHCP fourni par FW1 seul | FW1 éteint, un nouveau poste n'obtient pas d'adresse | Étudier la redondance du DHCP |
 | Pas d'adresse virtuelle côté WAN | Les connexions vers Internet seraient probablement coupées lors d'un basculement, malgré pfsync | Créer une adresse virtuelle WAN et y faire sortir le trafic traduit, puis tester une vraie session |
 | XMLRPC utilise `root`, sans vérifier le certificat de FW2 | Un équipement qui se ferait passer pour FW2 sur SYNC pourrait recevoir ce mot de passe | Créer un compte dédié aux droits limités et un certificat vérifiable |
+| Suricata limité à une liste et à une interface | Les autres attaques et les autres zones ne sont pas surveillées | Ajouter des listes selon la mémoire disponible, puis surveiller les nouvelles zones |
+| Suricata ne lit pas le contenu chiffré | Une attaque transportée en HTTPS peut lui échapper | Compléter par une surveillance sur les postes |
+| Alertes consultées à la main sur chaque pare-feu | Une alerte peut passer inaperçue | Les centraliser dans un outil de supervision |
 | IPv6 actif sur le WAN mais absent du plan | Un trafic non prévu pourrait échapper aux règles IPv4 | Le désactiver ou le filtrer explicitement |
 | Aucune sauvegarde de la configuration | Une erreur oblige à tout refaire | Exporter la configuration, sans la publier car elle contient des secrets |
 | Image communautaire | L'empreinte prouve un téléchargement intact, pas la fiabilité de l'auteur | Réserver cette image au lab |
 
-## 15. Suite du projet
+## 16. Suite du projet
 
 1. Renforcer la protection du compte d'administration.
 2. Contrôler la recopie des règles, du NAT et des adresses virtuelles.
 3. Mesurer la durée de l'interruption, à l'aller et au retour.
 4. Régénérer le certificat web de FW2.
 5. Adresser les cinq autres réseaux et les règles de filtrage.
-6. Activer Suricata, d'abord en détection seule pour éviter de bloquer du trafic légitime.
+6. Vérifier Suricata sur FW2 pendant une panne de FW1.
 7. Installer le bastion JumpServer.
 
 Trois mécanismes assureront la haute disponibilité :

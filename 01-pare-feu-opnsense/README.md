@@ -2,9 +2,9 @@
 
 Pare-feu OPNsense installé dans VMware Fusion sur un Mac M1, entre Internet et un réseau interne isolé. L'objectif final est un réseau d'entreprise segmenté en sept zones, avec deux pare-feu en haute disponibilité et de la détection d'intrusion.
 
-> **État au 30 décembre 2026 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync, et la configuration de FW1 vers FW2 avec XMLRPC. Le reste est planifié et n'est pas présenté ici comme réalisé.
+> **État au 30 décembre 2026 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync, et la configuration de FW1 vers FW2 avec XMLRPC. Suricata surveille le réseau interne sur les deux pare-feu, en détection seule. Le reste est planifié et n'est pas présenté ici comme réalisé.
 
-**Technologies :** OPNsense 26.7 (FreeBSD, ARM64), VMware Fusion, QEMU, réseau IPv4.
+**Technologies :** OPNsense 26.7 (FreeBSD, ARM64), Suricata, VMware Fusion, QEMU, réseau IPv4.
 
 ## Architecture actuelle
 
@@ -30,13 +30,15 @@ flowchart TB
 | Poste client du SOC : adresse par DHCP, accès Internet à travers FW1 | Fait |
 | Interface web d'administration | Fait |
 | Cinq autres réseaux (DMZ, AD, utilisateurs, etc.) | En cours : reliés aux deux pare-feu dans Fusion, adressage à faire |
-| Détection d'intrusion avec Suricata | À faire |
 | Second pare-feu FW2 : clone, nom et adresses propres, fonctionne avec FW1 | Fait |
 | Adresse virtuelle CARP : FW1 maître, FW2 en secours | Fait |
 | Basculement vers FW2 et retour sur FW1 | Fait |
 | Lien SYNC réservé aux deux pare-feu | Fait |
 | Synchronisation des connexions avec pfsync | Fait |
 | Recopie de la configuration avec XMLRPC | Fait, vérifié avec un alias |
+| Détection d'intrusion avec Suricata | Fait sur le SOC, sur FW1 et FW2 ; à revérifier pendant une panne |
+| Règles de filtrage par zone, avec un blocage prouvé | À faire |
+| Test final de panne sur toutes les zones | À faire |
 
 ## Problèmes résolus
 
@@ -48,6 +50,7 @@ flowchart TB
 | WAN sans adresse | Cartes WAN et LAN inversées | Réaffectation des interfaces dans la console |
 | Plages du WAN et du SOC qui se chevauchent | Le NAT par défaut de Fusion utilisait `192.168.10.0/24`, qui englobe le SOC en `192.168.10.0/26` | Réseau WAN dédié en `192.168.100.0/24` |
 | Noms de domaine non résolus quand FW1 est éteint | Le client n'utilisait que le DNS de FW1 | Adresse virtuelle distribuée comme passerelle et DNS |
+| Aucune alerte Suricata sur FW2 | Règles téléchargées, mais service non activé | Service activé, puis test refait : 6 alertes |
 
 Le **[rapport complet](RAPPORT.md)** contient le récapitulatif de chaque phase, les commandes et les captures.
 
@@ -58,6 +61,7 @@ Le **[rapport complet](RAPPORT.md)** contient le récapitulatif de chaque phase,
 - **Vérifier les plages d'adresses avant de relier deux réseaux.** Un chevauchement entre le WAN et le réseau interne rend le routage ambigu.
 - **Contrôler ce qu'un clone emporte avec lui :** adresses, nom, DHCP, mais aussi certificat.
 - **Copier un état ne suffit pas à garder une session.** Si l'adresse de sortie change avec le pare-feu, la connexion vers Internet risque quand même d'être coupée.
+- **Zéro alerte ne prouve rien.** Une détection arrêtée ressemble à un réseau calme. Il faut la déclencher volontairement pour savoir qu'elle fonctionne.
 - **Ouvrir le strict nécessaire.** Le lien entre les deux pare-feu n'accepte que son propre réseau.
 
 ## Limites actuelles
@@ -66,6 +70,7 @@ Le **[rapport complet](RAPPORT.md)** contient le récapitulatif de chaque phase,
 - Règles de filtrage par défaut, sans test de trafic bloqué.
 - Durée de l'interruption non mesurée.
 - Maintien d'une session pendant une panne non testé. Sans adresse virtuelle côté WAN, une connexion vers Internet serait probablement coupée, malgré pfsync.
+- Suricata utilise une seule liste de signatures, sur une seule interface. Il alerte sans bloquer et ne lit pas le contenu chiffré.
 - DHCP fourni par FW1 seul : s'il est éteint, un nouveau poste n'obtient pas d'adresse.
 - Image OPNsense ARM64 communautaire, réservée à un lab.
 
