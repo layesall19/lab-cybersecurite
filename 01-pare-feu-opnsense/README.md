@@ -2,7 +2,7 @@
 
 Pare-feu OPNsense installé dans VMware Fusion sur un Mac M1, entre Internet et un réseau interne isolé. L'objectif final est un réseau d'entreprise segmenté en sept zones, avec deux pare-feu en haute disponibilité et de la détection d'intrusion.
 
-> **État au 30 décembre 2026 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. Le reste est planifié et n'est pas présenté ici comme réalisé.
+> **État au 30 décembre 2026 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync. Le reste est planifié et n'est pas présenté ici comme réalisé.
 
 **Technologies :** OPNsense 26.7 (FreeBSD, ARM64), VMware Fusion, QEMU, réseau IPv4.
 
@@ -35,7 +35,8 @@ flowchart TB
 | Adresse virtuelle CARP : FW1 maître, FW2 en secours | Fait |
 | Basculement vers FW2 et retour sur FW1 | Fait |
 | Lien SYNC réservé aux deux pare-feu | Fait |
-| Synchronisation pfsync et XMLRPC | En cours |
+| Synchronisation des connexions avec pfsync | Fait |
+| Recopie de la configuration avec XMLRPC | En cours |
 
 ## Problèmes résolus
 
@@ -56,13 +57,15 @@ Le **[rapport complet](RAPPORT.md)** contient le récapitulatif de chaque phase,
 - **Ne pas se fier aux noms des cartes réseau.** Ils peuvent changer après un ajout de matériel. L'adresse MAC, elle, identifie la carte.
 - **Vérifier les plages d'adresses avant de relier deux réseaux.** Un chevauchement entre le WAN et le réseau interne rend le routage ambigu.
 - **Contrôler ce qu'un clone emporte avec lui :** adresses, nom, DHCP, mais aussi certificat.
+- **Copier un état ne suffit pas à garder une session.** Si l'adresse de sortie change avec le pare-feu, la connexion vers Internet risque quand même d'être coupée.
 - **Ouvrir le strict nécessaire.** Le lien entre les deux pare-feu n'accepte que son propre réseau.
 
 ## Limites actuelles
 
 - Seul le SOC accueille un client. Cinq autres zones restent à adresser.
 - Règles de filtrage par défaut, sans test de trafic bloqué.
-- Durée de l'interruption non mesurée. Sans pfsync, les connexions en cours ne sont pas transmises à FW2.
+- Durée de l'interruption non mesurée.
+- Maintien d'une session pendant une panne non testé. Sans adresse virtuelle côté WAN, une connexion vers Internet serait probablement coupée, malgré pfsync.
 - DHCP fourni par FW1 seul : s'il est éteint, un nouveau poste n'obtient pas d'adresse.
 - Image OPNsense ARM64 communautaire, réservée à un lab.
 

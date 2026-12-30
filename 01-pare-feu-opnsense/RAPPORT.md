@@ -6,6 +6,7 @@
 
 - [Récapitulatif de la première phase](#récapitulatif-de-la-première-phase)
 - [Récapitulatif de la deuxième phase](#récapitulatif-de-la-deuxième-phase)
+- [Récapitulatif de la troisième phase](#récapitulatif-de-la-troisième-phase)
 
 1. [Objectif et choix techniques](#1-objectif-et-choix-techniques)
 2. [Plan d'adressage](#2-plan-dadressage)
@@ -47,7 +48,7 @@ Phase du 21 au 22 décembre 2026. À la fin, un pare-feu OPNsense fonctionne sur
 
 ## Récapitulatif de la deuxième phase
 
-Phase du 22 décembre 2026, en cours. Un second pare-feu est en place et fonctionne en même temps que le premier.
+Phase du 22 décembre 2026. Un second pare-feu est en place et fonctionne en même temps que le premier.
 
 | Étape | Ce qui a été fait | Résultat | Détail |
 |---|---|---|---|
@@ -61,7 +62,18 @@ Phase du 22 décembre 2026, en cours. Un second pare-feu est en place et fonctio
 | 8 | Adresse virtuelle distribuée par le DHCP | Le client l'utilise comme passerelle et DNS | [Section 11](#11-adresse-virtuelle-carp) |
 | 9 | Nouveau test avec FW1 éteint | Les noms de domaine se résolvent toujours | [Section 11](#11-adresse-virtuelle-carp) |
 
-**Étape suivante :** synchroniser les deux pare-feu avec pfsync et XMLRPC.
+## Récapitulatif de la troisième phase
+
+Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu échangent maintenant l'état de leurs connexions.
+
+| Étape | Ce qui a été fait | Résultat | Détail |
+|---|---|---|---|
+| 1 | Ajout de six cartes réseau à chaque pare-feu | Huit cartes, dans le même ordre sur les deux | [Section 3](#3-création-du-réseau-soc) |
+| 2 | Correction des interfaces renumérotées | Affectation identique sur FW1 et FW2 | [Section 6](#6-premier-démarrage-et-incidents) |
+| 3 | Lien SYNC réservé aux deux pare-feu | Ping réussi dans les deux sens | [Section 12](#12-synchronisation-des-deux-pare-feu) |
+| 4 | Synchronisation des états avec pfsync | Une connexion passée par FW1 est visible sur FW2 | [Section 12](#12-synchronisation-des-deux-pare-feu) |
+
+**Étape suivante :** recopier la configuration de FW1 vers FW2 avec XMLRPC.
 
 ## 1. Objectif et choix techniques
 
@@ -420,7 +432,23 @@ L'option `7) Ping host` de la console confirme que chaque pare-feu joint l'autre
 
 ![Pings entre les deux pare-feu](captures/32-pings-sync.png)
 
-*pfsync et XMLRPC restent à configurer sur ce lien.*
+### 12.2 pfsync : partager les connexions
+
+Un pare-feu à états retient chaque connexion autorisée. Sans synchronisation, FW2 ne connaît pas les connexions ouvertes à travers FW1. pfsync lui en envoie une copie.
+
+Chaque pare-feu utilise l'interface SYNC et désigne l'autre comme correspondant. Avec une adresse précise, les échanges sont envoyés directement à l'autre pare-feu, au lieu d'être diffusés en multicast.
+
+![Réglages pfsync sur FW1 et FW2](captures/33-pfsync-parametres.png)
+
+**Vérification.** Le client lance un ping vers `8.8.8.8`, qui passe par FW1. La table des états est ensuite consultée sur FW2 :
+
+![États du ping du client, vus sur FW2](captures/34-pfsync-etats-fw2.png)
+
+FW2 affiche les deux états du ping. Le second a pour source `192.168.100.128`, l'adresse WAN de FW1, alors que celle de FW2 est `192.168.100.129`. Il a donc été créé sur FW1, puis reçu par FW2.
+
+**Ce que ce test ne prouve pas.** Aucune session n'a encore été maintenue pendant une panne. Pour les connexions vers Internet, une coupure est même probable : elles sortent avec l'adresse WAN propre à FW1, que FW2 ne reprend pas. Il faudrait une adresse virtuelle côté WAN. Le trafic entre zones internes, sans traduction d'adresse, n'a pas cette contrainte.
+
+*XMLRPC reste à configurer sur ce lien.*
 
 ## 13. Contrôles
 
@@ -441,7 +469,7 @@ L'option `7) Ping host` de la console confirme que chaque pare-feu joint l'autre
 | DHCP unique dans le SOC | Aucune plage DHCP sur FW2 | **Conforme** (section 10) |
 | FW1 et FW2 allumés ensemble | Les deux répondent au client | **Conforme** : 3 paquets sur 3 chacun (section 10) |
 | Lien SYNC | Ping dans les deux sens | **Conforme** : 3 paquets sur 3 dans chaque sens (section 12) |
-| pfsync | Connexion de test visible sur FW2 | À faire |
+| pfsync | Connexion de test visible sur FW2 | **Conforme** : états du ping créés par FW1 et visibles sur FW2 (section 12) |
 | XMLRPC | Règle de test répliquée sur FW2 | À faire |
 | CARP au repos | FW1 maître, FW2 en secours | **Conforme** : FW1 MASTER, FW2 BACKUP (section 11) |
 | Basculement | FW2 prend le relais, le trafic reprend | **Conforme** : FW2 MASTER, 363 réponses sur 366 (section 11) |
@@ -456,6 +484,7 @@ L'option `7) Ping host` de la console confirme que chaque pare-feu joint l'autre
 | Aucun test de trafic bloqué | L'efficacité du filtrage n'est pas prouvée | Tester un accès interdit et montrer le blocage dans les journaux |
 | Isolement du SOC vérifié par les réglages seulement | L'absence d'accès depuis le Mac n'est pas démontrée | Tenter l'accès depuis le Mac et constater l'échec |
 | DHCP fourni par FW1 seul | FW1 éteint, un nouveau poste n'obtient pas d'adresse | Étudier la redondance du DHCP |
+| Pas d'adresse virtuelle côté WAN | Les connexions vers Internet seraient probablement coupées lors d'un basculement, malgré pfsync | Créer une adresse virtuelle WAN et y faire sortir le trafic traduit, puis tester une vraie session |
 | IPv6 actif sur le WAN mais absent du plan | Un trafic non prévu pourrait échapper aux règles IPv4 | Le désactiver ou le filtrer explicitement |
 | Aucune sauvegarde de la configuration | Une erreur oblige à tout refaire | Exporter la configuration, sans la publier car elle contient des secrets |
 | Image communautaire | L'empreinte prouve un téléchargement intact, pas la fiabilité de l'auteur | Réserver cette image au lab |
@@ -463,7 +492,7 @@ L'option `7) Ping host` de la console confirme que chaque pare-feu joint l'autre
 ## 15. Suite du projet
 
 1. Renforcer la protection du compte d'administration.
-2. Configurer pfsync et XMLRPC sur le lien SYNC.
+2. Configurer XMLRPC sur le lien SYNC.
 3. Mesurer la durée de l'interruption, à l'aller et au retour.
 4. Régénérer le certificat web de FW2.
 5. Adresser les cinq autres réseaux et les règles de filtrage.
