@@ -36,7 +36,6 @@ flowchart TB
 | Basculement vers FW2 et retour sur FW1 | Fait |
 | Lien SYNC réservé aux deux pare-feu | Fait |
 | Synchronisation pfsync et XMLRPC | En cours |
-| Bastion d'administration JumpServer | À faire |
 
 ## Problèmes résolus
 

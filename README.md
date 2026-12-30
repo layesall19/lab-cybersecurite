@@ -4,7 +4,7 @@ Des projets pratiques, documentés au fur et à mesure : ce que j'ai construit, 
 
 | Projet | Sujet | État |
 |---|---|---|
-| [01 · Pare-feu OPNsense redondants](01-pare-feu-opnsense/) | Segmentation réseau, haute disponibilité avec CARP, détection d'intrusion | En cours |
+| [01 · Pare-feu OPNsense redondants](01-pare-feu-opnsense/) | Segmentation réseau, haute disponibilité avec CARP, détection d'intrusion (prévue) | En cours |
 | 02 · Accès d'administration | Bastion JumpServer | À venir |
 | 03 · Active Directory | Gestion des identités et des accès | À venir |
 
