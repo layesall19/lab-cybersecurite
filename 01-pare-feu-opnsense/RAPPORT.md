@@ -463,6 +463,10 @@ Le DHCP n'est volontairement pas synchronisé : FW2 se mettrait à distribuer le
 
 ![Alias créé sur FW1 et retrouvé sur FW2](captures/36-xmlrpc-alias.png)
 
+Les adresses virtuelles font partie des éléments recopiés. Si FW2 avait reçu la priorité de FW1, les deux pare-feu auraient pu se disputer le rôle de maître. Ce n'est pas le cas : FW2 garde sa valeur 100 et reste en secours.
+
+![FW2 toujours en secours après la synchronisation](captures/37-fw2-backup-apres-xmlrpc.png)
+
 **Ce que ce test ne prouve pas.** Seul un alias a été vérifié. Les règles, le NAT et les adresses virtuelles sont sélectionnés, mais leur recopie n'a pas encore été contrôlée une par une.
 
 **Point de sécurité.** La synchronisation utilise le compte `root`, et l'option « Vérifier le pair » n'est pas cochée : FW1 ne contrôle pas le certificat de FW2. Le réseau SYNC isolé réduit ce risque, sans le supprimer.
@@ -487,7 +491,7 @@ Le DHCP n'est volontairement pas synchronisé : FW2 se mettrait à distribuer le
 | FW1 et FW2 allumés ensemble | Les deux répondent au client | **Conforme** : 3 paquets sur 3 chacun (section 10) |
 | Lien SYNC | Ping dans les deux sens | **Conforme** : 3 paquets sur 3 dans chaque sens (section 12) |
 | pfsync | Connexion de test visible sur FW2 | **Conforme** : états du ping créés par FW1 et visibles sur FW2 (section 12) |
-| XMLRPC | Élément de test répliqué sur FW2 | **Conforme** : alias créé sur FW1 et présent sur FW2 (section 12) |
+| XMLRPC | Élément de test répliqué sur FW2 | **Conforme** : alias créé sur FW1 et présent sur FW2, toujours en secours (section 12) |
 | CARP au repos | FW1 maître, FW2 en secours | **Conforme** : FW1 MASTER, FW2 BACKUP (section 11) |
 | Basculement | FW2 prend le relais, le trafic reprend | **Conforme** : FW2 MASTER, 363 réponses sur 366 (section 11) |
 | Résolution de noms avec FW1 éteint | Les noms de domaine se résolvent toujours | Non conforme au premier test, **conforme** après correction (section 11) |
