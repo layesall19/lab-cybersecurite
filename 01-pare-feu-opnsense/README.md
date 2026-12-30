@@ -2,7 +2,7 @@
 
 Pare-feu OPNsense installé dans VMware Fusion sur un Mac M1, entre Internet et un réseau interne isolé. L'objectif final est un réseau d'entreprise segmenté en sept zones, avec deux pare-feu en haute disponibilité et de la détection d'intrusion.
 
-> **État au 30 décembre 2026 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync. Le reste est planifié et n'est pas présenté ici comme réalisé.
+> **État au 30 décembre 2026 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync, et la configuration de FW1 vers FW2 avec XMLRPC. Le reste est planifié et n'est pas présenté ici comme réalisé.
 
 **Technologies :** OPNsense 26.7 (FreeBSD, ARM64), VMware Fusion, QEMU, réseau IPv4.
 
@@ -36,7 +36,7 @@ flowchart TB
 | Basculement vers FW2 et retour sur FW1 | Fait |
 | Lien SYNC réservé aux deux pare-feu | Fait |
 | Synchronisation des connexions avec pfsync | Fait |
-| Recopie de la configuration avec XMLRPC | En cours |
+| Recopie de la configuration avec XMLRPC | Fait, vérifié avec un alias |
 
 ## Problèmes résolus
 

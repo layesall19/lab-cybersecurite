@@ -64,7 +64,7 @@ Phase du 22 décembre 2026. Un second pare-feu est en place et fonctionne en mê
 
 ## Récapitulatif de la troisième phase
 
-Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu échangent maintenant l'état de leurs connexions.
+Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu partagent maintenant l'état de leurs connexions, et FW1 envoie sa configuration à FW2.
 
 | Étape | Ce qui a été fait | Résultat | Détail |
 |---|---|---|---|
@@ -72,8 +72,9 @@ Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu échangent ma
 | 2 | Correction des interfaces renumérotées | Affectation identique sur FW1 et FW2 | [Section 6](#6-premier-démarrage-et-incidents) |
 | 3 | Lien SYNC réservé aux deux pare-feu | Ping réussi dans les deux sens | [Section 12](#12-synchronisation-des-deux-pare-feu) |
 | 4 | Synchronisation des états avec pfsync | Une connexion passée par FW1 est visible sur FW2 | [Section 12](#12-synchronisation-des-deux-pare-feu) |
+| 5 | Recopie de la configuration avec XMLRPC | Un alias créé sur FW1 apparaît sur FW2 | [Section 12](#12-synchronisation-des-deux-pare-feu) |
 
-**Étape suivante :** recopier la configuration de FW1 vers FW2 avec XMLRPC.
+**Étape suivante :** détecter les intrusions avec Suricata, en détection seule.
 
 ## 1. Objectif et choix techniques
 
@@ -448,7 +449,23 @@ FW2 affiche les deux états du ping. Le second a pour source `192.168.100.128`, 
 
 **Ce que ce test ne prouve pas.** Aucune session n'a encore été maintenue pendant une panne. Pour les connexions vers Internet, une coupure est même probable : elles sortent avec l'adresse WAN propre à FW1, que FW2 ne reprend pas. Il faudrait une adresse virtuelle côté WAN. Le trafic entre zones internes, sans traduction d'adresse, n'a pas cette contrainte.
 
-*XMLRPC reste à configurer sur ce lien.*
+### 12.3 XMLRPC : recopier la configuration
+
+pfsync partage les connexions, pas les réglages. XMLRPC recopie la configuration choisie de FW1 vers FW2, pour ne pas saisir chaque règle deux fois.
+
+Le réglage se fait sur FW1 seulement. Si chaque pare-feu envoyait sa configuration à l'autre, une modification pourrait être écrasée.
+
+![Réglages XMLRPC sur FW1](captures/35-xmlrpc-parametres.png)
+
+Le DHCP n'est volontairement pas synchronisé : FW2 se mettrait à distribuer les mêmes adresses que FW1.
+
+**Vérification.** Un alias de test, `TEST_SYNC`, est créé sur FW1 avec l'adresse du client. Il est absent de FW2 avant la synchronisation, puis il y apparaît :
+
+![Alias créé sur FW1 et retrouvé sur FW2](captures/36-xmlrpc-alias.png)
+
+**Ce que ce test ne prouve pas.** Seul un alias a été vérifié. Les règles, le NAT et les adresses virtuelles sont sélectionnés, mais leur recopie n'a pas encore été contrôlée une par une.
+
+**Point de sécurité.** La synchronisation utilise le compte `root`, et l'option « Vérifier le pair » n'est pas cochée : FW1 ne contrôle pas le certificat de FW2. Le réseau SYNC isolé réduit ce risque, sans le supprimer.
 
 ## 13. Contrôles
 
@@ -470,7 +487,7 @@ FW2 affiche les deux états du ping. Le second a pour source `192.168.100.128`, 
 | FW1 et FW2 allumés ensemble | Les deux répondent au client | **Conforme** : 3 paquets sur 3 chacun (section 10) |
 | Lien SYNC | Ping dans les deux sens | **Conforme** : 3 paquets sur 3 dans chaque sens (section 12) |
 | pfsync | Connexion de test visible sur FW2 | **Conforme** : états du ping créés par FW1 et visibles sur FW2 (section 12) |
-| XMLRPC | Règle de test répliquée sur FW2 | À faire |
+| XMLRPC | Élément de test répliqué sur FW2 | **Conforme** : alias créé sur FW1 et présent sur FW2 (section 12) |
 | CARP au repos | FW1 maître, FW2 en secours | **Conforme** : FW1 MASTER, FW2 BACKUP (section 11) |
 | Basculement | FW2 prend le relais, le trafic reprend | **Conforme** : FW2 MASTER, 363 réponses sur 366 (section 11) |
 | Résolution de noms avec FW1 éteint | Les noms de domaine se résolvent toujours | Non conforme au premier test, **conforme** après correction (section 11) |
@@ -485,6 +502,7 @@ FW2 affiche les deux états du ping. Le second a pour source `192.168.100.128`, 
 | Isolement du SOC vérifié par les réglages seulement | L'absence d'accès depuis le Mac n'est pas démontrée | Tenter l'accès depuis le Mac et constater l'échec |
 | DHCP fourni par FW1 seul | FW1 éteint, un nouveau poste n'obtient pas d'adresse | Étudier la redondance du DHCP |
 | Pas d'adresse virtuelle côté WAN | Les connexions vers Internet seraient probablement coupées lors d'un basculement, malgré pfsync | Créer une adresse virtuelle WAN et y faire sortir le trafic traduit, puis tester une vraie session |
+| XMLRPC utilise `root`, sans vérifier le certificat de FW2 | Un équipement qui se ferait passer pour FW2 sur SYNC pourrait recevoir ce mot de passe | Créer un compte dédié aux droits limités et un certificat vérifiable |
 | IPv6 actif sur le WAN mais absent du plan | Un trafic non prévu pourrait échapper aux règles IPv4 | Le désactiver ou le filtrer explicitement |
 | Aucune sauvegarde de la configuration | Une erreur oblige à tout refaire | Exporter la configuration, sans la publier car elle contient des secrets |
 | Image communautaire | L'empreinte prouve un téléchargement intact, pas la fiabilité de l'auteur | Réserver cette image au lab |
@@ -492,7 +510,7 @@ FW2 affiche les deux états du ping. Le second a pour source `192.168.100.128`, 
 ## 15. Suite du projet
 
 1. Renforcer la protection du compte d'administration.
-2. Configurer XMLRPC sur le lien SYNC.
+2. Contrôler la recopie des règles, du NAT et des adresses virtuelles.
 3. Mesurer la durée de l'interruption, à l'aller et au retour.
 4. Régénérer le certificat web de FW2.
 5. Adresser les cinq autres réseaux et les règles de filtrage.
