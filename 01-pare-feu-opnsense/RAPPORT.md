@@ -1,12 +1,13 @@
 # Rapport : pare-feu OPNsense dans VMware Fusion sur Mac M1
 
-État au 30 décembre 2026. Ce rapport est complété à chaque étape. Il couvre pour l'instant l'installation et l'adressage du premier pare-feu, le raccordement d'un poste client, l'accès à l'interface web, le clonage vers un second pare-feu, la haute disponibilité et la détection d'intrusion sur le réseau SOC.
+État au 1er janvier 2027. Ce rapport est complété à chaque étape. Il couvre pour l'instant l'installation et l'adressage du premier pare-feu, le raccordement d'un poste client, l'accès à l'interface web, le clonage vers un second pare-feu, la haute disponibilité, la détection d'intrusion sur le réseau SOC et le filtrage entre les zones.
 
 ## Sommaire
 
 - [Récapitulatif de la première phase](#récapitulatif-de-la-première-phase)
 - [Récapitulatif de la deuxième phase](#récapitulatif-de-la-deuxième-phase)
 - [Récapitulatif de la troisième phase](#récapitulatif-de-la-troisième-phase)
+- [Récapitulatif de la quatrième phase](#récapitulatif-de-la-quatrième-phase)
 
 1. [Objectif et choix techniques](#1-objectif-et-choix-techniques)
 2. [Plan d'adressage](#2-plan-dadressage)
@@ -21,9 +22,10 @@
 11. [Adresse virtuelle CARP](#11-adresse-virtuelle-carp)
 12. [Synchronisation des deux pare-feu](#12-synchronisation-des-deux-pare-feu)
 13. [Détection d'intrusion avec Suricata](#13-détection-dintrusion-avec-suricata)
-14. [Contrôles](#14-contrôles)
-15. [Limites et améliorations](#15-limites-et-améliorations)
-16. [Suite du projet](#16-suite-du-projet)
+14. [Cinq zones et filtrage](#14-cinq-zones-et-filtrage)
+15. [Contrôles](#15-contrôles)
+16. [Limites et améliorations](#16-limites-et-améliorations)
+17. [Suite du projet](#17-suite-du-projet)
 
 ## Récapitulatif de la première phase
 
@@ -65,7 +67,7 @@ Phase du 22 décembre 2026. Un second pare-feu est en place et fonctionne en mê
 
 ## Récapitulatif de la troisième phase
 
-Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu partagent maintenant l'état de leurs connexions, FW1 envoie sa configuration à FW2, et Suricata surveille le réseau SOC sur chacun d'eux.
+Phase du 29 au 30 décembre 2026. Les deux pare-feu partagent maintenant l'état de leurs connexions, FW1 envoie sa configuration à FW2, et Suricata surveille le réseau SOC sur chacun d'eux.
 
 | Étape | Ce qui a été fait | Résultat | Détail |
 |---|---|---|---|
@@ -76,11 +78,23 @@ Phase commencée le 29 décembre 2026, en cours. Les deux pare-feu partagent mai
 | 5 | Recopie de la configuration avec XMLRPC | Un alias créé sur FW1 apparaît sur FW2 | [Section 12](#12-synchronisation-des-deux-pare-feu) |
 | 6 | Détection d'intrusion avec Suricata, sans blocage | Un motif de test déclenche des alertes sur FW1 et sur FW2 | [Section 13](#13-détection-dintrusion-avec-suricata) |
 
-**Étape suivante :** adresser les cinq autres réseaux, puis écrire les règles de filtrage.
+## Récapitulatif de la quatrième phase
+
+Phase du 31 décembre 2026 au 1er janvier 2027. Les sept réseaux internes prévus sont en place, et un accès interdit est bloqué et journalisé.
+
+| Étape | Ce qui a été fait | Résultat | Détail |
+|---|---|---|---|
+| 1 | Adressage des cinq zones restantes | Mêmes réseaux sur FW1 et FW2 | [Section 14](#14-cinq-zones-et-filtrage) |
+| 2 | Une adresse virtuelle par zone | FW1 maître des six, FW2 en secours | [Section 14](#14-cinq-zones-et-filtrage) |
+| 3 | Trois règles pour quatre zones | DNS et Internet autorisés, réseaux internes bloqués | [Section 14](#14-cinq-zones-et-filtrage) |
+| 4 | Correction de deux erreurs | Règles limitées aux bonnes zones, alias chargé | [Section 14](#14-cinq-zones-et-filtrage) |
+| 5 | Test depuis une machine de la DMZ | Internet joignable, accès au SOC bloqué et journalisé | [Section 14](#14-cinq-zones-et-filtrage) |
+
+**Étape suivante :** refaire le test de panne avec toutes les zones, en mesurant l'interruption.
 
 ## 1. Objectif et choix techniques
 
-Le projet consiste à segmenter un réseau d'entreprise en plusieurs zones et à contrôler le trafic entre elles avec un pare-feu. À terme, chacune des zones aura deux pare-feu qui se relaient en cas de panne, et Suricata surveillera leur trafic.
+Le projet consiste à segmenter un réseau d'entreprise en plusieurs zones et à contrôler le trafic entre elles avec un pare-feu. Deux pare-feu se relaient en cas de panne, et Suricata surveille le trafic du SOC.
 
 Une solution courante pour ce type de lab est pfSense dans VMware Workstation, sur un PC. Ici, la machine hôte est un Mac M1 avec 16 Go de mémoire, donc un processeur ARM. Deux contraintes en découlent :
 
@@ -95,14 +109,14 @@ Le choix s'est porté sur **OPNsense**, issu de pfSense, qui reprend les mêmes 
 |---|---|---|---|---|---|
 | WAN | 192.168.100.0/24 | DHCP (.128) | DHCP (.129) | aucune | **En place** |
 | SOC | 192.168.10.0/26 | .1 | .2 | .3 | **En place** |
-| LANDOCKER | 192.168.60.0/28 | .1 | .2 | .3 | `vmnet4` créé, adressage à faire |
-| DMZ | 192.168.20.0/28 | .1 | .2 | .3 | `vmnet5` créé, adressage à faire |
-| Active Directory | 192.168.30.0/26 | .1 | .2 | .3 | `vmnet6` créé, adressage à faire |
-| USERS | 192.168.50.0/24 | .1 | .2 | .3 | `vmnet7` créé, adressage à faire |
-| HONEYPOT | 192.168.40.0/28 | .1 | .2 | .3 | `vmnet9` créé, adressage à faire |
+| LANDOCKER | 192.168.60.0/28 | .1 | .2 | .3 | **En place** |
+| DMZ | 192.168.20.0/28 | .1 | .2 | .3 | **En place** |
+| Active Directory | 192.168.30.0/26 | .1 | .2 | .3 | **En place** |
+| USERS | 192.168.50.0/24 | .1 | .2 | .3 | **En place** |
+| HONEYPOT | 192.168.40.0/28 | .1 | .2 | .3 | **En place** |
 | SYNC | 172.16.1.0/24 | .2 | .3 | aucune | **En place** |
 
-L'adresse virtuelle sert de passerelle aux postes clients. Elle passe d'un pare-feu à l'autre en cas de panne, sans rien changer sur les postes. Seul le SOC l'utilise pour l'instant.
+L'adresse virtuelle sert de passerelle aux postes clients. Elle passe d'un pare-feu à l'autre en cas de panne, sans rien changer sur les postes. Le basculement n'a été testé que sur le SOC pour l'instant.
 
 ## 3. Création du réseau SOC
 
@@ -118,7 +132,7 @@ Un réseau personnalisé de Fusion se comporte comme un switch virtuel. `vmnet2`
 
 *Les trois options sont désactivées. La valeur grisée `192.168.71.0` est générée par Fusion et ne sert pas ici : c'est le pare-feu qui porte l'adressage du SOC.*
 
-Les six autres réseaux du plan ont été créés ensuite, un par zone. Seul SYNC est adressé pour l'instant (section 12) :
+Les six autres réseaux du plan ont été créés ensuite, un par zone. SYNC est adressé à la section 12, les cinq autres à la section 14 :
 
 ![Liste des réseaux créés dans Fusion](captures/26-reseaux-fusion-crees.png)
 
@@ -469,7 +483,7 @@ Les adresses virtuelles font partie des éléments recopiés. Si FW2 avait reçu
 
 ![FW2 toujours en secours après la synchronisation](captures/37-fw2-backup-apres-xmlrpc.png)
 
-**Ce que ce test ne prouve pas.** Seul un alias a été vérifié. Les règles, le NAT et les adresses virtuelles sont sélectionnés, mais leur recopie n'a pas encore été contrôlée une par une.
+**Ce que ce test ne prouve pas.** Seul un alias a été vérifié à cette étape. La recopie des règles et des adresses virtuelles est observée à la section 14 ; celle du NAT reste à contrôler.
 
 **Point de sécurité.** La synchronisation utilise le compte `root`, et l'option « Vérifier le pair » n'est pas cochée : FW1 ne contrôle pas le certificat de FW2. Le réseau SYNC isolé réduit ce risque, sans le supprimer.
 
@@ -517,7 +531,72 @@ Le même ping, envoyé vers `192.168.10.2`, n'a d'abord donné aucune alerte. Le
 
 **Ce que ces tests ne prouvent pas.** FW2 a été testé alors que FW1 était allumé, pas après une panne. Le motif envoyé est inoffensif : il valide la chaîne de détection, pas la capacité à repérer une véritable attaque.
 
-## 14. Contrôles
+## 14. Cinq zones et filtrage
+
+### 14.1 Adresses et passerelles virtuelles
+
+Les cinq zones restantes sont adressées selon le [plan](#2-plan-dadressage) : `.1` sur FW1, `.2` sur FW2.
+
+![Adresses des zones sur FW1 et FW2](captures/42-zones-adresses.png)
+
+Chaque zone reçoit ensuite une adresse virtuelle en `.3`, avec son propre identifiant VHID. Ces adresses sont créées sur FW1 seulement, puis envoyées à FW2 par XMLRPC. FW2 les reçoit avec une priorité de 100 et reste donc en secours.
+
+![Les six adresses virtuelles sur FW1 et FW2](captures/43-zones-adresses-virtuelles.png)
+
+### 14.2 Politique de filtrage
+
+Une zone compromise ne doit pas servir de passage vers les autres. LANDOCKER, DMZ, AD et USERS partagent donc trois règles, appliquées dans cet ordre :
+
+| Ordre | Règle | Raison |
+|---|---|---|
+| 1 | Autoriser le DNS vers le pare-feu | Les machines doivent résoudre les noms |
+| 2 | Bloquer et journaliser l'accès aux réseaux internes | Isoler les zones entre elles et du SOC |
+| 3 | Autoriser le reste | Laisser sortir vers Internet |
+
+L'ordre compte : la première règle qui correspond s'applique. Placée en premier, la règle 3 rendrait le blocage inutile. Les réseaux internes sont regroupés dans un alias, `RESEAUX_INTERNES`, qui contient aussi SYNC et le côté WAN.
+
+![Règles de filtrage des zones sur FW1](captures/44-regles-zones.png)
+
+Deux zones sont traitées à part. HONEYPOT n'a volontairement aucune règle : OPNsense bloque donc par défaut ce qui en vient. Le SOC garde sa règle d'origine, qui autorise tout, car il sert à administrer le lab.
+
+### 14.3 Deux erreurs corrigées
+
+**Des règles sans interface.** À la première saisie, les règles 2 et 3 n'avaient pas d'interface. OPNsense les appliquait alors partout (`*`) : la règle 3 autorisait tout, y compris ce qui arrivait par le WAN. Les quatre zones ont été sélectionnées, puis les règles appliquées de nouveau.
+
+![Règles 2 et 3 appliquées à toutes les interfaces](captures/45-regles-erreur-interfaces.png)
+
+**Une règle de blocage sans effet.** L'alias contenait ses huit réseaux dans la configuration, mais `Pare-feu > Diagnostics > Alias` montrait une liste vide. La règle 2 ne correspondait donc à aucun trafic, et la règle 3 aurait laissé passer les accès internes. Rien ne le signalait dans la page des règles.
+
+L'alias a été enregistré de nouveau, puis appliqué depuis sa propre page :
+
+![Alias vide, puis chargé](captures/46-alias-vide-puis-charge.png)
+
+La cause probable est d'avoir appliqué les règles avant l'alias, un comportement [décrit par d'autres utilisateurs](https://forum.opnsense.org/index.php?topic=52570.0). Elle n'a pas été reproduite pour le confirmer.
+
+Après la synchronisation, FW2 a les mêmes règles et le même alias, lui aussi chargé :
+
+![Règles et alias sur FW2](captures/47-regles-fw2.png)
+
+### 14.4 Preuve du blocage
+
+Une machine Ubuntu, `DMZ-WEB-01`, est placée dans la DMZ en `192.168.20.5/28`. Deux obstacles l'ont d'abord retardée :
+
+| Symptôme | Constat | Correction |
+|---|---|---|
+| La machine refuse de démarrer, disque impossible à ouvrir | Un fichier de verrou (`.lck`) datait de plus d'un mois, alors que la machine était éteinte | Verrou déplacé hors du dossier |
+| Carte réseau inactive, sans adresse | `startConnected = "FALSE"` dans le fichier `.vmx` : le câble virtuel restait débranché | Valeur passée à `TRUE`, machine éteinte |
+
+La machine joint ensuite Internet, mais pas le réseau interne :
+
+![Pings depuis la DMZ](captures/48-test-dmz.png)
+
+Une absence de réponse ne suffit pas à prouver un blocage : la cible pourrait être éteinte. Deux vérifications lèvent ce doute. Le poste du SOC, `192.168.10.21`, répond à FW1. Quatre minutes plus tard, les pings de la DMZ vers ce même poste sont arrêtés, et le journal nomme la règle responsable :
+
+![Journal de FW1](captures/49-journal-blocage.png)
+
+**Ce que ce test ne prouve pas.** Seule la DMZ a été testée, avec des pings. LANDOCKER, AD et USERS utilisent les mêmes règles, mais aucune machine n'y a encore été placée.
+
+## 15. Contrôles
 
 | Contrôle | Résultat attendu | Résultat observé |
 |---|---|---|
@@ -544,16 +623,18 @@ Le même ping, envoyé vers `192.168.10.2`, n'a d'abord donné aucune alerte. Le
 | Suricata sur FW1 | Service actif, règles chargées, alerte sur un motif de test | **Conforme** (section 13) |
 | Suricata sur FW2 | Alerte sur le même motif | **Conforme** : 3 pings, 6 alertes (section 13) |
 | Suricata après un basculement | Alerte sur FW2 quand FW1 est éteint | À faire |
-| Cinq autres réseaux | Adresses propres et adresse virtuelle sur chaque réseau | À faire |
-| Règle de blocage | Trafic interdit bloqué et visible dans les journaux | À faire |
+| Cinq autres réseaux | Adresses propres et adresse virtuelle sur chaque réseau | **Conforme** : six adresses virtuelles, FW1 MASTER et FW2 BACKUP (section 14) |
+| Recopie des règles | Mêmes règles et même alias sur FW2 | **Conforme** : trois règles et huit réseaux chargés (section 14) |
+| Règle de blocage | Trafic interdit bloqué et visible dans les journaux | **Conforme** depuis la DMZ (section 14), autres zones non testées |
 | Test final de panne | Toutes les zones basculent, durée d'interruption mesurée | À faire |
 
-## 15. Limites et améliorations
+## 16. Limites et améliorations
 
 | Limite | Conséquence | Amélioration prévue |
 |---|---|---|
-| Règles de filtrage par défaut | Le pare-feu route, mais aucune politique de sécurité n'a été définie | Écrire des règles par zone, n'autoriser que le nécessaire |
-| Aucun test de trafic bloqué | L'efficacité du filtrage n'est pas prouvée | Tester un accès interdit et montrer le blocage dans les journaux |
+| Sortie vers Internet autorisée sans restriction | Une machine compromise peut contacter n'importe quel serveur | N'autoriser que les ports nécessaires à chaque zone |
+| Le SOC accède à toutes les zones | Un poste du SOC compromis ouvre tout le lab | Limiter cet accès à un poste d'administration, puis au bastion |
+| Blocage testé depuis la DMZ seulement, avec des pings | Le filtrage des autres zones n'est pas démontré | Refaire le test depuis chaque zone, et avec un service TCP |
 | Isolement du SOC vérifié par les réglages seulement | L'absence d'accès depuis le Mac n'est pas démontrée | Tenter l'accès depuis le Mac et constater l'échec |
 | DHCP fourni par FW1 seul | FW1 éteint, un nouveau poste n'obtient pas d'adresse | Étudier la redondance du DHCP |
 | Pas d'adresse virtuelle côté WAN | Les connexions vers Internet seraient probablement coupées lors d'un basculement, malgré pfsync | Créer une adresse virtuelle WAN et y faire sortir le trafic traduit, puis tester une vraie session |
@@ -565,13 +646,13 @@ Le même ping, envoyé vers `192.168.10.2`, n'a d'abord donné aucune alerte. Le
 | Aucune sauvegarde de la configuration | Une erreur oblige à tout refaire | Exporter la configuration, sans la publier car elle contient des secrets |
 | Image communautaire | L'empreinte prouve un téléchargement intact, pas la fiabilité de l'auteur | Réserver cette image au lab |
 
-## 16. Suite du projet
+## 17. Suite du projet
 
 1. Renforcer la protection du compte d'administration.
-2. Contrôler la recopie des règles, du NAT et des adresses virtuelles.
+2. Contrôler la recopie du NAT.
 3. Mesurer la durée de l'interruption, à l'aller et au retour.
 4. Régénérer le certificat web de FW2.
-5. Adresser les cinq autres réseaux et les règles de filtrage.
+5. Refaire le test de panne avec toutes les zones.
 6. Vérifier Suricata sur FW2 pendant une panne de FW1.
 7. Installer le bastion JumpServer.
 

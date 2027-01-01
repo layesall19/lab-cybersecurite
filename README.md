@@ -27,9 +27,10 @@ Deux pare-feu se relaient en cas de panne : les postes gardent la même passerel
 | Segmenter un réseau et construire un plan d'adressage | [Plan d'adressage](01-pare-feu-opnsense/RAPPORT.md#2-plan-dadressage) |
 | Installer et administrer un pare-feu OPNsense | [Adressage de FW1](01-pare-feu-opnsense/RAPPORT.md#7-adressage-final-de-fw1) |
 | Mettre en place une haute disponibilité et la tester en éteignant le pare-feu principal | [Adresse virtuelle CARP](01-pare-feu-opnsense/RAPPORT.md#11-adresse-virtuelle-carp) |
+| Filtrer le trafic entre zones et prouver le blocage par les journaux | [Cinq zones et filtrage](01-pare-feu-opnsense/RAPPORT.md#14-cinq-zones-et-filtrage) |
 | Détecter une intrusion avec Suricata et vérifier que l'alerte se déclenche | [Détection d'intrusion](01-pare-feu-opnsense/RAPPORT.md#13-détection-dintrusion-avec-suricata) |
 | Diagnostiquer un incident : symptôme, cause, correction | [Incidents](01-pare-feu-opnsense/RAPPORT.md#6-premier-démarrage-et-incidents) |
-| Documenter et reconnaître les limites d'un travail | [Limites et améliorations](01-pare-feu-opnsense/RAPPORT.md#15-limites-et-améliorations) |
+| Documenter et reconnaître les limites d'un travail | [Limites et améliorations](01-pare-feu-opnsense/RAPPORT.md#16-limites-et-améliorations) |
 
 ## Méthode
 

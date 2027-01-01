@@ -1,8 +1,8 @@
 # Lab pare-feu OPNsense sur Mac Apple Silicon
 
-Pare-feu OPNsense installé dans VMware Fusion sur un Mac M1, entre Internet et un réseau interne isolé. L'objectif final est un réseau d'entreprise segmenté en sept zones, avec deux pare-feu en haute disponibilité et de la détection d'intrusion.
+Pare-feu OPNsense installé dans VMware Fusion sur un Mac M1, entre Internet et un réseau interne isolé. Le lab reproduit un réseau d'entreprise segmenté en zones, avec deux pare-feu en haute disponibilité, du filtrage et de la détection d'intrusion.
 
-> **État au 30 décembre 2026 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync, et la configuration de FW1 vers FW2 avec XMLRPC. Suricata surveille le réseau interne sur les deux pare-feu, en détection seule. Le reste est planifié et n'est pas présenté ici comme réalisé.
+> **État au 1er janvier 2027 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync, et la configuration de FW1 vers FW2 avec XMLRPC. Suricata surveille le réseau SOC sur les deux pare-feu, en détection seule. Cinq autres zones sont en place : une machine de la DMZ accède à Internet, mais le pare-feu lui interdit le réseau SOC. Le reste est planifié et n'est pas présenté ici comme réalisé.
 
 **Technologies :** OPNsense 26.7 (FreeBSD, ARM64), Suricata, VMware Fusion, QEMU, réseau IPv4.
 
@@ -16,6 +16,8 @@ flowchart TB
     FW1 <-->|"SYNC : vmnet10, isolé"| FW2
     FW1 --- SOC["Réseau SOC : vmnet2, isolé<br/>192.168.10.0/26"]
     FW2 --- SOC
+    FW1 --- Z["Cinq autres zones isolées<br/>LANDOCKER, DMZ, AD, USERS, HONEYPOT"]
+    FW2 --- Z
     SOC --- CLI["Poste client Ubuntu<br/>192.168.10.21/26 (DHCP)"]
 ```
 
@@ -29,15 +31,15 @@ flowchart TB
 | Pare-feu FW1 : installation, interfaces, adresses, accès Internet | Fait |
 | Poste client du SOC : adresse par DHCP, accès Internet à travers FW1 | Fait |
 | Interface web d'administration | Fait |
-| Cinq autres réseaux (DMZ, AD, utilisateurs, etc.) | En cours : reliés aux deux pare-feu dans Fusion, adressage à faire |
 | Second pare-feu FW2 : clone, nom et adresses propres, fonctionne avec FW1 | Fait |
 | Adresse virtuelle CARP : FW1 maître, FW2 en secours | Fait |
 | Basculement vers FW2 et retour sur FW1 | Fait |
 | Lien SYNC réservé aux deux pare-feu | Fait |
 | Synchronisation des connexions avec pfsync | Fait |
-| Recopie de la configuration avec XMLRPC | Fait, vérifié avec un alias |
+| Recopie de la configuration avec XMLRPC | Fait, vérifié avec un alias, des règles et des adresses virtuelles |
 | Détection d'intrusion avec Suricata | Fait sur le SOC, sur FW1 et FW2 ; à revérifier pendant une panne |
-| Règles de filtrage par zone, avec un blocage prouvé | À faire |
+| Cinq autres zones : adresses et passerelles virtuelles | Fait |
+| Règles de filtrage par zone, avec un blocage prouvé | Fait, blocage testé depuis la DMZ |
 | Test final de panne sur toutes les zones | À faire |
 
 ## Problèmes résolus
@@ -50,6 +52,8 @@ flowchart TB
 | WAN sans adresse | Cartes WAN et LAN inversées | Réaffectation des interfaces dans la console |
 | Plages du WAN et du SOC qui se chevauchent | Le NAT par défaut de Fusion utilisait `192.168.10.0/24`, qui englobe le SOC en `192.168.10.0/26` | Réseau WAN dédié en `192.168.100.0/24` |
 | Noms de domaine non résolus quand FW1 est éteint | Le client n'utilisait que le DNS de FW1 | Adresse virtuelle distribuée comme passerelle et DNS |
+| Règle de blocage sans effet | Son alias était écrit, mais vide une fois chargé | Alias appliqué de nouveau, contenu vérifié dans les diagnostics |
+| Règles appliquées à toutes les interfaces, WAN compris | Aucune interface choisie à la saisie | Règles limitées aux quatre zones concernées |
 | Aucune alerte Suricata sur FW2 | Règles téléchargées, mais service non activé | Service activé, puis test refait : 6 alertes |
 
 Le **[rapport complet](RAPPORT.md)** contient le récapitulatif de chaque phase, les commandes et les captures.
@@ -62,12 +66,15 @@ Le **[rapport complet](RAPPORT.md)** contient le récapitulatif de chaque phase,
 - **Contrôler ce qu'un clone emporte avec lui :** adresses, nom, DHCP, mais aussi certificat.
 - **Copier un état ne suffit pas à garder une session.** Si l'adresse de sortie change avec le pare-feu, la connexion vers Internet risque quand même d'être coupée.
 - **Zéro alerte ne prouve rien.** Une détection arrêtée ressemble à un réseau calme. Il faut la déclencher volontairement pour savoir qu'elle fonctionne.
+- **Une règle affichée n'est pas une règle efficace.** Mon blocage reposait sur une liste vide, sans aucun avertissement. Je vérifie maintenant ce que le pare-feu a réellement chargé.
+- **Ne pas confondre silence et blocage.** Un ping sans réponse peut venir d'une machine éteinte. C'est le journal qui prouve que la règle a agi.
 - **Ouvrir le strict nécessaire.** Le lien entre les deux pare-feu n'accepte que son propre réseau.
 
 ## Limites actuelles
 
-- Seul le SOC accueille un client. Cinq autres zones restent à adresser.
-- Règles de filtrage par défaut, sans test de trafic bloqué.
+- Blocage testé depuis la DMZ seulement, avec des pings. Les autres zones n'ont pas encore de machine.
+- Basculement testé sur le SOC seulement.
+- Sortie vers Internet sans restriction de ports, et SOC autorisé vers toutes les zones.
 - Durée de l'interruption non mesurée.
 - Maintien d'une session pendant une panne non testé. Sans adresse virtuelle côté WAN, une connexion vers Internet serait probablement coupée, malgré pfsync.
 - Suricata utilise une seule liste de signatures, sur une seule interface. Il alerte sans bloquer et ne lit pas le contenu chiffré.
