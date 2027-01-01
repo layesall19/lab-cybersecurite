@@ -2,7 +2,7 @@
 
 Pare-feu OPNsense installé dans VMware Fusion sur un Mac M1, entre Internet et un réseau interne isolé. Le lab reproduit un réseau d'entreprise segmenté en zones, avec deux pare-feu en haute disponibilité, du filtrage et de la détection d'intrusion.
 
-> **État au 1er janvier 2027 : en cours.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync, et la configuration de FW1 vers FW2 avec XMLRPC. Suricata surveille le réseau SOC sur les deux pare-feu, en détection seule. Cinq autres zones sont en place : une machine de la DMZ accède à Internet, mais le pare-feu lui interdit le réseau SOC. Le reste est planifié et n'est pas présenté ici comme réalisé.
+> **État au 2 janvier 2027 : tous les tests prévus sont faits.** Deux pare-feu fonctionnent côte à côte et un poste client du réseau interne accède à Internet. Ils partagent une adresse virtuelle CARP : quand FW1 est arrêté, FW2 prend le relais, puis FW1 reprend son rôle à son retour. L'état des connexions est copié d'un pare-feu à l'autre avec pfsync, et la configuration de FW1 vers FW2 avec XMLRPC. Suricata surveille le réseau SOC sur les deux pare-feu, en détection seule. Cinq autres zones sont en place : une machine de la DMZ accède à Internet, mais le pare-feu lui interdit le réseau SOC. Lors du test final, les six zones ont basculé : 3,12 s d'interruption à l'arrêt de FW1, 4,78 s à son retour. Les améliorations encore à faire sont listées comme telles.
 
 **Technologies :** OPNsense 26.7 (FreeBSD, ARM64), Suricata, VMware Fusion, QEMU, réseau IPv4.
 
@@ -37,10 +37,10 @@ flowchart TB
 | Lien SYNC réservé aux deux pare-feu | Fait |
 | Synchronisation des connexions avec pfsync | Fait |
 | Recopie de la configuration avec XMLRPC | Fait, vérifié avec un alias, des règles et des adresses virtuelles |
-| Détection d'intrusion avec Suricata | Fait sur le SOC, sur FW1 et FW2 ; à revérifier pendant une panne |
+| Détection d'intrusion avec Suricata | Fait sur le SOC, sur FW1 et FW2, y compris pendant une panne |
 | Cinq autres zones : adresses et passerelles virtuelles | Fait |
 | Règles de filtrage par zone, avec un blocage prouvé | Fait, blocage testé depuis la DMZ |
-| Test final de panne sur toutes les zones | À faire |
+| Test final de panne sur toutes les zones | Fait, interruption mesurée à l'arrêt et au retour |
 
 ## Problèmes résolus
 
@@ -68,14 +68,14 @@ Le **[rapport complet](RAPPORT.md)** contient le récapitulatif de chaque phase,
 - **Zéro alerte ne prouve rien.** Une détection arrêtée ressemble à un réseau calme. Il faut la déclencher volontairement pour savoir qu'elle fonctionne.
 - **Une règle affichée n'est pas une règle efficace.** Mon blocage reposait sur une liste vide, sans aucun avertissement. Je vérifie maintenant ce que le pare-feu a réellement chargé.
 - **Ne pas confondre silence et blocage.** Un ping sans réponse peut venir d'une machine éteinte. C'est le journal qui prouve que la règle a agi.
+- **Le retour à la normale se planifie aussi.** Rallumer FW1 a interrompu le service plus longtemps que son arrêt.
 - **Ouvrir le strict nécessaire.** Le lien entre les deux pare-feu n'accepte que son propre réseau.
 
 ## Limites actuelles
 
 - Blocage testé depuis la DMZ seulement, avec des pings. Les autres zones n'ont pas encore de machine.
-- Basculement testé sur le SOC seulement.
+- Interruption mesurée une fois dans chaque sens, sur le SOC, avec un arrêt propre de FW1. Une panne brutale n'est pas testée.
 - Sortie vers Internet sans restriction de ports, et SOC autorisé vers toutes les zones.
-- Durée de l'interruption non mesurée.
 - Maintien d'une session pendant une panne non testé. Sans adresse virtuelle côté WAN, une connexion vers Internet serait probablement coupée, malgré pfsync.
 - Suricata utilise une seule liste de signatures, sur une seule interface. Il alerte sans bloquer et ne lit pas le contenu chiffré.
 - DHCP fourni par FW1 seul : s'il est éteint, un nouveau poste n'obtient pas d'adresse.

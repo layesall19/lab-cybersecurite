@@ -1,6 +1,6 @@
 # Rapport : pare-feu OPNsense dans VMware Fusion sur Mac M1
 
-État au 1er janvier 2027. Ce rapport est complété à chaque étape. Il couvre pour l'instant l'installation et l'adressage du premier pare-feu, le raccordement d'un poste client, l'accès à l'interface web, le clonage vers un second pare-feu, la haute disponibilité, la détection d'intrusion sur le réseau SOC et le filtrage entre les zones.
+État au 2 janvier 2027. Ce rapport couvre l'installation et l'adressage du premier pare-feu, le raccordement d'un poste client, l'accès à l'interface web, le clonage vers un second pare-feu, la haute disponibilité, la détection d'intrusion sur le réseau SOC, le filtrage entre les zones et un test de panne complet.
 
 ## Sommaire
 
@@ -8,6 +8,7 @@
 - [Récapitulatif de la deuxième phase](#récapitulatif-de-la-deuxième-phase)
 - [Récapitulatif de la troisième phase](#récapitulatif-de-la-troisième-phase)
 - [Récapitulatif de la quatrième phase](#récapitulatif-de-la-quatrième-phase)
+- [Récapitulatif de la cinquième phase](#récapitulatif-de-la-cinquième-phase)
 
 1. [Objectif et choix techniques](#1-objectif-et-choix-techniques)
 2. [Plan d'adressage](#2-plan-dadressage)
@@ -23,9 +24,10 @@
 12. [Synchronisation des deux pare-feu](#12-synchronisation-des-deux-pare-feu)
 13. [Détection d'intrusion avec Suricata](#13-détection-dintrusion-avec-suricata)
 14. [Cinq zones et filtrage](#14-cinq-zones-et-filtrage)
-15. [Contrôles](#15-contrôles)
-16. [Limites et améliorations](#16-limites-et-améliorations)
-17. [Suite du projet](#17-suite-du-projet)
+15. [Test final de panne](#15-test-final-de-panne)
+16. [Contrôles](#16-contrôles)
+17. [Limites et améliorations](#17-limites-et-améliorations)
+18. [Suite du projet](#18-suite-du-projet)
 
 ## Récapitulatif de la première phase
 
@@ -90,7 +92,17 @@ Phase du 31 décembre 2026 au 1er janvier 2027. Les sept réseaux internes prév
 | 4 | Correction de deux erreurs | Règles limitées aux bonnes zones, alias chargé | [Section 14](#14-cinq-zones-et-filtrage) |
 | 5 | Test depuis une machine de la DMZ | Internet joignable, accès au SOC bloqué et journalisé | [Section 14](#14-cinq-zones-et-filtrage) |
 
-**Étape suivante :** refaire le test de panne avec toutes les zones, en mesurant l'interruption.
+## Récapitulatif de la cinquième phase
+
+Phase du 1er au 2 janvier 2027. FW1 est arrêté puis rallumé, avec toutes les zones en place, et l'interruption est mesurée dans les deux sens.
+
+| Étape | Ce qui a été fait | Résultat | Détail |
+|---|---|---|---|
+| 1 | Arrêt de FW1 pendant un ping rapide | FW2 maître des six zones, 3,12 s sans réponse au maximum | [Section 15](#15-test-final-de-panne) |
+| 2 | Accès à Internet avec FW1 arrêté | Réponses depuis le SOC et depuis la DMZ | [Section 15](#15-test-final-de-panne) |
+| 3 | Accès interdit avec FW1 arrêté | Bloqué et journalisé par FW2 | [Section 15](#15-test-final-de-panne) |
+| 4 | Détection avec FW1 arrêté | 6 alertes Suricata sur FW2 | [Section 15](#15-test-final-de-panne) |
+| 5 | Retour de FW1 | FW1 maître des six zones, 4,78 s sans réponse au maximum | [Section 15](#15-test-final-de-panne) |
 
 ## 1. Objectif et choix techniques
 
@@ -116,7 +128,7 @@ Le choix s'est porté sur **OPNsense**, issu de pfSense, qui reprend les mêmes 
 | HONEYPOT | 192.168.40.0/28 | .1 | .2 | .3 | **En place** |
 | SYNC | 172.16.1.0/24 | .2 | .3 | aucune | **En place** |
 
-L'adresse virtuelle sert de passerelle aux postes clients. Elle passe d'un pare-feu à l'autre en cas de panne, sans rien changer sur les postes. Le basculement n'a été testé que sur le SOC pour l'instant.
+L'adresse virtuelle sert de passerelle aux postes clients. Elle passe d'un pare-feu à l'autre en cas de panne, sans rien changer sur les postes. Les six adresses virtuelles ont basculé lors du [test final](#15-test-final-de-panne).
 
 ## 3. Création du réseau SOC
 
@@ -394,13 +406,13 @@ Un ping continu vers `8.8.8.8` est ensuite lancé, puis FW1 est éteint pendant 
 
 ![Statistiques du ping](captures/20-basculement-ping.png)
 
-Sur 366 paquets envoyés en six minutes environ, 363 ont reçu une réponse, soit 3 perdus (0,8 %). Les captures ne montrent pas à quel moment ces paquets ont été perdus : la durée exacte de l'interruption n'est donc pas mesurée.
+Sur 366 paquets envoyés en six minutes environ, 363 ont reçu une réponse, soit 3 perdus (0,8 %). Les captures ne montrent pas à quel moment ces paquets ont été perdus : ce premier test ne donne donc pas la durée de l'interruption. Elle est mesurée en [section 15](#15-test-final-de-panne).
 
 FW1 toujours éteint, FW2 est passé de BACKUP à MASTER :
 
 ![FW2 devenu MASTER](captures/21-basculement-fw2-master.png)
 
-Une fois FW1 rallumé, il est redevenu MASTER et FW2 est repassé en BACKUP. Les deux écrans sont identiques à ceux du début de cette section et ne sont donc pas répétés. Le retour a été vérifié par l'état des pare-feu, sans ping continu : les pertes éventuelles à ce moment-là ne sont pas mesurées.
+Une fois FW1 rallumé, il est redevenu MASTER et FW2 est repassé en BACKUP. Les deux écrans sont identiques à ceux du début de cette section et ne sont donc pas répétés. Le retour a été vérifié par l'état des pare-feu, sans ping continu. L'interruption au retour est mesurée en [section 15](#15-test-final-de-panne).
 
 ### Problème trouvé et corrigé : la résolution de noms
 
@@ -529,7 +541,7 @@ Le même ping, envoyé vers `192.168.10.2`, n'a d'abord donné aucune alerte. Le
 
 **À retenir.** Une liste d'alertes vide a deux explications : il ne se passe rien, ou la détection ne fonctionne pas. Seul un test volontaire permet de les distinguer.
 
-**Ce que ces tests ne prouvent pas.** FW2 a été testé alors que FW1 était allumé, pas après une panne. Le motif envoyé est inoffensif : il valide la chaîne de détection, pas la capacité à repérer une véritable attaque.
+**Ce que ces tests ne prouvent pas.** FW2 est testé ici alors que FW1 est allumé ; le même test pendant une panne est en [section 15](#15-test-final-de-panne). Le motif envoyé est inoffensif : il valide la chaîne de détection, pas la capacité à repérer une véritable attaque.
 
 ## 14. Cinq zones et filtrage
 
@@ -596,7 +608,72 @@ Une absence de réponse ne suffit pas à prouver un blocage : la cible pourrait 
 
 **Ce que ce test ne prouve pas.** Seule la DMZ a été testée, avec des pings. LANDOCKER, AD et USERS utilisent les mêmes règles, mais aucune machine n'y a encore été placée.
 
-## 15. Contrôles
+## 15. Test final de panne
+
+*FW2 reprend les six zones avec le même filtrage et la même détection. Le retour de FW1 interrompt plus longtemps que son arrêt.*
+
+Le [premier test de panne](#test-de-basculement) ne concernait que le SOC et ne donnait pas de durée. Celui-ci est fait avec les six zones, les règles et Suricata en place.
+
+### 15.1 Méthode
+
+Le client du SOC envoie cinq pings par seconde vers l'adresse virtuelle. L'option `-D` ajoute l'heure à chaque réponse. FW1 est ensuite arrêté proprement, depuis son interface web.
+
+```bash
+ping -D -i 0.2 192.168.10.3 | tee ~/bascule.txt
+```
+
+Une commande relève ensuite le plus long écart entre deux réponses :
+
+```bash
+LC_ALL=C awk -F'[][]' '/ttl=/{if(p && $2-p>m)m=$2-p; p=$2} END{print "Coupure max :", m, "s"}' ~/bascule.txt
+```
+
+La cible est l'adresse virtuelle, et non Internet : la mesure porte ainsi sur CARP seul.
+
+### 15.2 Bascule et retour des six zones
+
+FW1 arrêté, FW2 porte les six adresses virtuelles. FW1 rallumé, il les reprend toutes :
+
+![Les six adresses virtuelles pendant la panne et après le retour](captures/50-panne-six-zones.png)
+
+### 15.3 Durée de l'interruption
+
+![Statistiques et plus long écart entre deux réponses](captures/51-duree-interruption.png)
+
+| Mesure | Arrêt de FW1 | Retour de FW1 |
+|---|---|---|
+| Pings envoyés | 1548 | 1605 |
+| Réponses reçues | 1534 | 1583 |
+| Pings perdus | 14 (0,9 %) | 22 (1,4 %) |
+| Plus long écart entre deux réponses | **3,12 s** | **4,78 s** |
+
+À cinq pings par seconde, 14 et 22 pertes correspondent à peu près à ces deux durées. Les pertes semblent donc groupées en une seule interruption à chaque fois.
+
+Le retour est plus long que la panne. La cause n'a pas été recherchée, et un seul essai a été fait dans chaque sens : ces valeurs donnent un ordre de grandeur, pas une moyenne.
+
+### 15.4 Le service avec FW1 arrêté
+
+Une fois FW2 maître, le SOC et la DMZ joignent toujours Internet, noms de domaine compris. La DMZ n'atteint toujours pas le poste du SOC :
+
+![Pings depuis le SOC et la DMZ avec FW1 arrêté](captures/52-acces-fw1-arrete.png)
+
+Le journal de FW2 confirme que c'est bien la règle recopiée depuis FW1 qui bloque :
+
+![Journal de FW2](captures/53-journal-fw2.png)
+
+Le motif de test de la [section 13](#13-détection-dintrusion-avec-suricata) est renvoyé, cette fois vers l'adresse virtuelle. Suricata le signale sur FW2 :
+
+![Alertes Suricata sur FW2 pendant la panne](captures/54-suricata-fw2-panne.png)
+
+**À retenir.** Un retour à la normale est aussi une interruption. Il se planifie comme une panne, à un moment choisi.
+
+**Ce que ce test ne prouve pas :**
+
+- les pings vers Internet ont été lancés après la bascule : la survie d'une connexion déjà ouverte n'est pas testée ;
+- FW1 a été arrêté proprement : une coupure brutale peut se comporter autrement ;
+- la durée est mesurée sur le SOC seulement, et le trafic vérifié depuis le SOC et la DMZ. LANDOCKER, AD, USERS et HONEYPOT ont basculé, mais n'ont pas encore de machine.
+
+## 16. Contrôles
 
 | Contrôle | Résultat attendu | Résultat observé |
 |---|---|---|
@@ -622,13 +699,13 @@ Une absence de réponse ne suffit pas à prouver un blocage : la cible pourrait 
 | Retour de FW1 | FW1 redevient maître, FW2 repasse en secours | **Conforme** (section 11) |
 | Suricata sur FW1 | Service actif, règles chargées, alerte sur un motif de test | **Conforme** (section 13) |
 | Suricata sur FW2 | Alerte sur le même motif | **Conforme** : 3 pings, 6 alertes (section 13) |
-| Suricata après un basculement | Alerte sur FW2 quand FW1 est éteint | À faire |
+| Suricata après un basculement | Alerte sur FW2 quand FW1 est éteint | **Conforme** : 3 pings, 6 alertes (section 15) |
 | Cinq autres réseaux | Adresses propres et adresse virtuelle sur chaque réseau | **Conforme** : six adresses virtuelles, FW1 MASTER et FW2 BACKUP (section 14) |
 | Recopie des règles | Mêmes règles et même alias sur FW2 | **Conforme** : trois règles et huit réseaux chargés (section 14) |
-| Règle de blocage | Trafic interdit bloqué et visible dans les journaux | **Conforme** depuis la DMZ (section 14), autres zones non testées |
-| Test final de panne | Toutes les zones basculent, durée d'interruption mesurée | À faire |
+| Règle de blocage | Trafic interdit bloqué et visible dans les journaux | **Conforme** depuis la DMZ, sur FW1 (section 14) et sur FW2 pendant la panne (section 15) ; autres zones non testées |
+| Test final de panne | Toutes les zones basculent, durée d'interruption mesurée | **Conforme** : six zones sur FW2, 3,12 s à l'arrêt et 4,78 s au retour de FW1 (section 15) |
 
-## 16. Limites et améliorations
+## 17. Limites et améliorations
 
 | Limite | Conséquence | Amélioration prévue |
 |---|---|---|
@@ -636,6 +713,8 @@ Une absence de réponse ne suffit pas à prouver un blocage : la cible pourrait 
 | Le SOC accède à toutes les zones | Un poste du SOC compromis ouvre tout le lab | Limiter cet accès à un poste d'administration, puis au bastion |
 | Blocage testé depuis la DMZ seulement, avec des pings | Le filtrage des autres zones n'est pas démontré | Refaire le test depuis chaque zone, et avec un service TCP |
 | Isolement du SOC vérifié par les réglages seulement | L'absence d'accès depuis le Mac n'est pas démontrée | Tenter l'accès depuis le Mac et constater l'échec |
+| Interruption mesurée une seule fois, sur un arrêt propre | Une panne brutale pourrait durer plus longtemps | Répéter la mesure, couper l'alimentation de FW1 ou débrancher une carte |
+| Retour automatique de FW1 | Une seconde interruption, plus longue que la première | Planifier le retour avec le mode maintenance de CARP |
 | DHCP fourni par FW1 seul | FW1 éteint, un nouveau poste n'obtient pas d'adresse | Étudier la redondance du DHCP |
 | Pas d'adresse virtuelle côté WAN | Les connexions vers Internet seraient probablement coupées lors d'un basculement, malgré pfsync | Créer une adresse virtuelle WAN et y faire sortir le trafic traduit, puis tester une vraie session |
 | XMLRPC utilise `root`, sans vérifier le certificat de FW2 | Un équipement qui se ferait passer pour FW2 sur SYNC pourrait recevoir ce mot de passe | Créer un compte dédié aux droits limités et un certificat vérifiable |
@@ -646,17 +725,16 @@ Une absence de réponse ne suffit pas à prouver un blocage : la cible pourrait 
 | Aucune sauvegarde de la configuration | Une erreur oblige à tout refaire | Exporter la configuration, sans la publier car elle contient des secrets |
 | Image communautaire | L'empreinte prouve un téléchargement intact, pas la fiabilité de l'auteur | Réserver cette image au lab |
 
-## 17. Suite du projet
+## 18. Suite du projet
 
 1. Renforcer la protection du compte d'administration.
 2. Contrôler la recopie du NAT.
-3. Mesurer la durée de l'interruption, à l'aller et au retour.
-4. Régénérer le certificat web de FW2.
-5. Refaire le test de panne avec toutes les zones.
-6. Vérifier Suricata sur FW2 pendant une panne de FW1.
-7. Installer le bastion JumpServer.
+3. Régénérer le certificat web de FW2.
+4. Suivre une vraie session pendant une panne, après ajout d'une adresse virtuelle côté WAN.
+5. Tester le blocage depuis les autres zones.
+6. Installer le bastion JumpServer.
 
-Trois mécanismes assureront la haute disponibilité :
+Trois mécanismes assurent la haute disponibilité :
 
 - **CARP** partage une adresse IP virtuelle entre les deux pare-feu ;
 - **pfsync** copie l'état des connexions en cours vers le second ;
